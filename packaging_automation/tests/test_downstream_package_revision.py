@@ -1,0 +1,231 @@
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "test-images" / "scripts"
+
+
+@pytest.fixture
+def apt_installer(tmp_path):
+    commands = {
+        "apt-get": (
+            'echo "$*" >> "$CALLS"; printf "%s\\n" "${APT_WARNING:-}"; '
+            'exit "${APT_STATUS:-0}"'
+        ),
+        "apt-cache": 'printf "%s\\n" "$VERSIONS"; exit "${CACHE_STATUS:-0}"',
+        "dpkg-query": 'printf "%s" "$INSTALLED"',
+    }
+    for name, body in commands.items():
+        path = tmp_path / name
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+    calls = tmp_path / "calls"
+
+    def install(versions, installed, revision="latest", **env):
+        result = subprocess.run(
+            [
+                "bash",
+                str(SCRIPTS / "install_citus_package.sh"),
+                "apt",
+                "postgresql-18-citus-15.0",
+                "15.0.0",
+                revision,
+                "postgresql-18-hll=2.21.citus-1",
+            ],
+            env={
+                **os.environ,
+                "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+                "CALLS": str(calls),
+                "VERSIONS": "\n".join(
+                    "postgresql-18-citus-15.0 | " + v + " | repo" for v in versions
+                ),
+                "INSTALLED": installed,
+                **env,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result, calls.read_text()
+
+    return install
+
+
+@pytest.mark.parametrize("latest", ["2", "10"])
+def test_apt_latest_is_product_bound_and_natively_ordered(apt_installer, latest):
+    version = "15.0.0.citus-" + latest
+    result, calls = apt_installer(
+        [
+            "15.0.1.citus-99",
+            version,
+            "15.0.0.citus-1",
+            "15.0.0.citus-2",
+            "15.0.0.citus-999~beta",
+        ],
+        version,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "postgresql-18-citus-15.0=" + version in calls
+    assert "postgresql-18-hll=2.21.citus-1" in calls
+    assert "Resolved Citus package:" in result.stdout
+    assert "Installed Citus package:" in result.stdout
+
+
+def test_apt_explicit_revision_keeps_old_exact_pin(apt_installer):
+    result, calls = apt_installer(["15.0.0.citus-2"], "15.0.0.citus-1", revision="1")
+    assert result.returncode == 0, result.stderr
+    assert "postgresql-18-citus-15.0=15.0.0.citus-1" in calls
+
+
+@pytest.mark.parametrize(
+    "versions,env",
+    [
+        (["15.0.1.citus-1"], {}),
+        ([], {}),
+        (["15.0.0.citus-2"], {"CACHE_STATUS": "1"}),
+        (["15.0.0.citus-2"], {"APT_STATUS": "100"}),
+        (
+            ["15.0.0.citus-2"],
+            {"APT_WARNING": "W: Failed to fetch repo; old indexes retained"},
+        ),
+    ],
+)
+def test_apt_missing_candidate_or_metadata_error_fails(apt_installer, versions, env):
+    result, calls = apt_installer(versions, "15.0.0.citus-2", **env)
+    assert result.returncode != 0
+    assert "install" not in calls
+
+
+def test_apt_installed_version_must_match_resolution(apt_installer):
+    result, _ = apt_installer(["15.0.0.citus-2"], "15.0.0.citus-1")
+    assert result.returncode != 0
+    assert "Installed package mismatch" in result.stderr
+
+
+@pytest.mark.parametrize("installed,success", [("1", True), ("2", False)])
+def test_rpm_explicit_revision_and_installed_assertion(tmp_path, installed, success):
+    calls = tmp_path / "calls"
+    commands = {
+        "yum": 'echo "$*" > "$CALLS"',
+        "rpm": (
+            'if [ "$1" = --eval ]; then echo x86_64; '
+            'else printf "%s" "$INSTALLED"; fi'
+        ),
+    }
+    for name, body in commands.items():
+        path = tmp_path / name
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+    result = subprocess.run(
+        [
+            "bash",
+            str(SCRIPTS / "install_citus_package.sh"),
+            "rpm",
+            "citus150_18",
+            "15.0.0",
+            "1",
+            "el9",
+            "hll_18-2.21.citus-1.el9",
+        ],
+        env={
+            **os.environ,
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "CALLS": str(calls),
+            "INSTALLED": "0:15.0.0.citus-" + installed + ".el9.x86_64",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (result.returncode == 0) is success, result.stderr
+    assert (
+        calls.read_text()
+        == "install -y citus150_18-0:15.0.0.citus-1.el9.x86_64 hll_18-2.21.citus-1.el9\n"
+    )
+
+
+@pytest.fixture(params=["dnf", "yum"])
+def rpm_resolver(monkeypatch, request):
+    native_rpm = Mock()
+    native_rpm.expandMacro.return_value = "x86_64"
+    native_rpm.labelCompare.side_effect = lambda a, b: (
+        int(a[2].split(".")[0]) - int(b[2].split(".")[0])
+    )
+    monkeypatch.setitem(sys.modules, "rpm", native_rpm)
+    native_manager = Mock()
+    repository = SimpleNamespace(skip_if_unavailable=True, metadata_expire=-1)
+    packages = []
+    if request.param == "dnf":
+        monkeypatch.setitem(sys.modules, "dnf", native_manager)
+        base = native_manager.Base.return_value
+        base.repos.iter_enabled.return_value = [repository]
+        base.sack.query().available().filter.return_value = packages
+        load = base.fill_sack
+    else:
+        monkeypatch.setitem(sys.modules, "dnf", None)
+        monkeypatch.setitem(sys.modules, "yum", native_manager)
+        base = native_manager.YumBase.return_value
+        base.repos.listEnabled.return_value = [repository]
+        base.pkgSack.returnPackages.return_value = packages
+        load = base.doSackSetup
+    spec = importlib.util.spec_from_file_location(
+        "resolve_citus_rpm", SCRIPTS / "resolve_citus_rpm.py"
+    )
+    resolver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(resolver)
+    return resolver, packages, repository, load, native_rpm
+
+
+def rpm_package(release, **overrides):
+    return SimpleNamespace(
+        **{
+            "name": "citus150_18",
+            "epoch": "0",
+            "version": "15.0.0.citus",
+            "release": release,
+            "arch": "x86_64",
+            **overrides,
+        }
+    )
+
+
+def test_rpm_latest_preserves_product_os_arch_and_pg(rpm_resolver):
+    resolver, packages, repository, _, native_rpm = rpm_resolver
+    packages.extend(
+        [
+            rpm_package("2.el9"),
+            rpm_package("1.el9"),
+            rpm_package("10.el9"),
+            rpm_package("99.el9", version="15.0.1.citus"),
+            rpm_package("99.el8"),
+            rpm_package("99.el9", arch="aarch64"),
+            rpm_package("99.el9", name="citus150_17"),
+        ]
+    )
+    assert (
+        resolver.resolve_package("citus150_18", "15.0.0", "el9")
+        == "0:15.0.0.citus-10.el9.x86_64"
+    )
+    assert native_rpm.labelCompare.called
+    assert repository.skip_if_unavailable is False
+    assert repository.metadata_expire == 0
+
+
+def test_rpm_missing_product_fails(rpm_resolver):
+    resolver, packages, _, _, _ = rpm_resolver
+    packages.append(rpm_package("2.el9", version="15.0.1.citus"))
+    with pytest.raises(SystemExit, match="No published package matches"):
+        resolver.resolve_package("citus150_18", "15.0.0", "el9")
+
+
+def test_rpm_metadata_failure_propagates(rpm_resolver):
+    resolver, _, _, load, _ = rpm_resolver
+    load.side_effect = RuntimeError("metadata download failed")
+    with pytest.raises(RuntimeError, match="metadata download failed"):
+        resolver.resolve_package("citus150_18", "15.0.0", "el9")

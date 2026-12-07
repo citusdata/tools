@@ -4,7 +4,7 @@ ARG CITUS_VERSION
 # Format should be X.Y and should include dots e.g for 10.2.1=>10.2
 ARG CITUS_MAJOR_VERSION
 ARG PG_MAJOR
-ARG FANCY=1
+ARG FANCY=latest
 ARG HLL_VERSION=2.21.citus-1
 ARG TOPN_VERSION=2.7.1.citus-1
 ARG PACKAGE_RELEASE_SUFFIX=el9
@@ -18,9 +18,11 @@ RUN yum update -y && \
     yum install -y curl
 
 
+COPY scripts/install_citus_package.sh /usr/local/bin/
+COPY scripts/resolve_citus_rpm.py /usr/local/bin/
 RUN export CITUS_MAJOR_VER=${CITUS_MAJOR_VERSION//./} && \
     curl https://install.citusdata.com/community/rpm.sh | bash && \
-    yum install -y citus${CITUS_MAJOR_VER}_${PG_MAJOR}-${CITUS_VERSION}.citus-${FANCY}.${PACKAGE_RELEASE_SUFFIX} \
+    bash /usr/local/bin/install_citus_package.sh rpm citus${CITUS_MAJOR_VER}_${PG_MAJOR} "${CITUS_VERSION}" "${FANCY}" "${PACKAGE_RELEASE_SUFFIX}" \
            hll_${PG_MAJOR}-${HLL_VERSION}.${PACKAGE_RELEASE_SUFFIX} \
            topn_${PG_MAJOR}-${TOPN_VERSION}.${PACKAGE_RELEASE_SUFFIX}
 
