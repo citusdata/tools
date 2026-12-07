@@ -1,37 +1,24 @@
-from __future__ import print_function
-
 import re
 import sys
 
 # These bindings belong to the distribution's system Python, not the CI venv.
+import dnf  # pylint: disable=import-error
 import rpm  # pylint: disable=import-error
 
 
 def resolve_package(name, product, suffix):
     arch = rpm.expandMacro("%{_arch}")
-    try:
-        import dnf  # pylint: disable=import-outside-toplevel
-    except ImportError:
-        import yum  # pylint: disable=import-outside-toplevel
-
-        base = yum.YumBase()
-        for repo in base.repos.listEnabled():
-            repo.skip_if_unavailable = False
-            repo.metadata_expire = 0
-        base.doSackSetup()
-        packages = base.pkgSack.returnPackages(patterns=[name])
-    else:
-        base = dnf.Base()
-        base.conf.read()
-        base.conf.substitutions.update_from_etc(
-            base.conf.installroot, varsdir=base.conf.varsdir
-        )
-        base.read_all_repos()
-        for repo in base.repos.iter_enabled():
-            repo.skip_if_unavailable = False
-            repo.metadata_expire = 0
-        base.fill_sack(load_system_repo=False)
-        packages = base.sack.query().available().filter(name=name)
+    base = dnf.Base()
+    base.conf.read()
+    base.conf.substitutions.update_from_etc(
+        base.conf.installroot, varsdir=base.conf.varsdir
+    )
+    base.read_all_repos()
+    for repo in base.repos.iter_enabled():
+        repo.skip_if_unavailable = False
+        repo.metadata_expire = 0
+    base.fill_sack(load_system_repo=False)
+    packages = base.sack.query().available().filter(name=name)
 
     best_package = None
     best_label = ("0", "", "")
@@ -50,13 +37,7 @@ def resolve_package(name, product, suffix):
     if best_package is None:
         sys.exit("No published package matches " + name + " " + product)
     package = best_package
-    # Keep this resolver executable by legacy yum's system Python 2.
-    return "%s:%s-%s.%s" % (  # pylint: disable=consider-using-f-string
-        package.epoch or "0",
-        package.version,
-        package.release,
-        package.arch,
-    )
+    return f"{package.epoch or '0'}:{package.version}-{package.release}.{package.arch}"
 
 
 if __name__ == "__main__":

@@ -45,17 +45,7 @@ case "$manager" in
         suffix=$1
         shift
         if [ "$revision" = latest ]; then
-            # Use the package manager's own sack and RPM ordering, including on
-            # legacy yum images whose system Python is still Python 2.
-            python=
-            for candidate in /usr/libexec/platform-python /usr/bin/python3 /usr/bin/python; do
-                if [ -x "$candidate" ]; then
-                    python=$candidate
-                    break
-                fi
-            done
-            [ -n "$python" ] || { echo "No system Python for RPM metadata" >&2; exit 1; }
-            resolved=$("$python" "$(dirname "$0")/resolve_citus_rpm.py" "$package" "$product" "$suffix")
+            resolved=$(/usr/bin/python3 "$(dirname "$0")/resolve_citus_rpm.py" "$package" "$product" "$suffix")
         else
             resolved=0:$product.citus-$revision.$suffix.$(rpm --eval '%{_arch}')
         fi

@@ -150,8 +150,8 @@ def test_rpm_explicit_revision_and_installed_assertion(tmp_path, installed, succ
     )
 
 
-@pytest.fixture(params=["dnf", "yum"])
-def rpm_resolver(monkeypatch, request):
+@pytest.fixture
+def rpm_resolver(monkeypatch):
     native_rpm = Mock()
     native_rpm.expandMacro.return_value = "x86_64"
     native_rpm.labelCompare.side_effect = lambda a, b: (
@@ -161,25 +161,16 @@ def rpm_resolver(monkeypatch, request):
     native_manager = Mock()
     repository = SimpleNamespace(skip_if_unavailable=True, metadata_expire=-1)
     packages = []
-    if request.param == "dnf":
-        monkeypatch.setitem(sys.modules, "dnf", native_manager)
-        base = native_manager.Base.return_value
-        base.repos.iter_enabled.return_value = [repository]
-        base.sack.query().available().filter.return_value = packages
-        load = base.fill_sack
-    else:
-        monkeypatch.setitem(sys.modules, "dnf", None)
-        monkeypatch.setitem(sys.modules, "yum", native_manager)
-        base = native_manager.YumBase.return_value
-        base.repos.listEnabled.return_value = [repository]
-        base.pkgSack.returnPackages.return_value = packages
-        load = base.doSackSetup
+    monkeypatch.setitem(sys.modules, "dnf", native_manager)
+    base = native_manager.Base.return_value
+    base.repos.iter_enabled.return_value = [repository]
+    base.sack.query().available().filter.return_value = packages
     spec = importlib.util.spec_from_file_location(
         "resolve_citus_rpm", SCRIPTS / "resolve_citus_rpm.py"
     )
     resolver = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(resolver)
-    return resolver, packages, repository, load, native_rpm
+    return resolver, packages, repository, base, native_rpm
 
 
 def rpm_package(release, **overrides):
@@ -195,13 +186,14 @@ def rpm_package(release, **overrides):
     )
 
 
-def test_rpm_latest_preserves_product_os_arch_and_pg(rpm_resolver):
+@pytest.mark.parametrize("latest", ["2", "10"])
+def test_rpm_latest_preserves_product_os_arch_and_pg(rpm_resolver, latest):
     resolver, packages, repository, _, native_rpm = rpm_resolver
     packages.extend(
         [
             rpm_package("2.el9"),
             rpm_package("1.el9"),
-            rpm_package("10.el9"),
+            rpm_package(latest + ".el9"),
             rpm_package("99.el9", version="15.0.1.citus"),
             rpm_package("99.el8"),
             rpm_package("99.el9", arch="aarch64"),
@@ -210,22 +202,44 @@ def test_rpm_latest_preserves_product_os_arch_and_pg(rpm_resolver):
     )
     assert (
         resolver.resolve_package("citus150_18", "15.0.0", "el9")
-        == "0:15.0.0.citus-10.el9.x86_64"
+        == "0:15.0.0.citus-" + latest + ".el9.x86_64"
     )
     assert native_rpm.labelCompare.called
     assert repository.skip_if_unavailable is False
     assert repository.metadata_expire == 0
 
 
-def test_rpm_missing_product_fails(rpm_resolver):
+@pytest.mark.parametrize("adjacent_product", [False, True])
+def test_rpm_missing_product_fails(rpm_resolver, adjacent_product):
     resolver, packages, _, _, _ = rpm_resolver
-    packages.append(rpm_package("2.el9", version="15.0.1.citus"))
+    if adjacent_product:
+        packages.append(rpm_package("2.el9", version="15.0.1.citus"))
     with pytest.raises(SystemExit, match="No published package matches"):
         resolver.resolve_package("citus150_18", "15.0.0", "el9")
 
 
 def test_rpm_metadata_failure_propagates(rpm_resolver):
-    resolver, _, _, load, _ = rpm_resolver
-    load.side_effect = RuntimeError("metadata download failed")
+    resolver, _, _, base, _ = rpm_resolver
+    base.fill_sack.side_effect = RuntimeError("metadata download failed")
     with pytest.raises(RuntimeError, match="metadata download failed"):
         resolver.resolve_package("citus150_18", "15.0.0", "el9")
+
+
+def test_rpm_uses_distribution_repository_variables(rpm_resolver):
+    resolver, packages, _, base, _ = rpm_resolver
+    variables = {}
+    base.conf.substitutions.update_from_etc.side_effect = (
+        lambda *args, **kwargs: variables.update(
+            {"ociregion": "", "ocidomain": "oracle.com"}
+        )
+    )
+
+    def read_repositories():
+        return f"https://yum{variables['ociregion']}.{variables['ocidomain']}/repo"
+
+    base.read_all_repos.side_effect = read_repositories
+    packages.append(rpm_package("1.el9"))
+    assert (
+        resolver.resolve_package("citus150_18", "15.0.0", "el9")
+        == "0:15.0.0.citus-1.el9.x86_64"
+    )
