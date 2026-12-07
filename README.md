@@ -20,6 +20,10 @@ never `15.0.1`. Selection uses the configured distribution repositories, native
 package-version ordering and the image's architecture. Missing candidates and
 metadata errors fail the build; the resolved and installed versions are logged
 and checked for equality. HLL and TopN pins are unchanged.
+Latest RPM revision resolution requires signed metadata from the Citus
+repository, trusts its pinned metadata key, and excludes other repositories
+from Citus version selection. This policy is invocation-local; repository files and unrelated
+repositories' signature settings are unchanged.
 
 Direct image builds can still use `--build-arg FANCY=1` (or another explicit
 revision) to retain the old exact-revision installation behavior.

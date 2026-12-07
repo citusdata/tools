@@ -159,7 +159,14 @@ def rpm_resolver(monkeypatch):
     )
     monkeypatch.setitem(sys.modules, "rpm", native_rpm)
     native_manager = Mock()
-    repository = SimpleNamespace(skip_if_unavailable=True, metadata_expire=-1)
+    repository = SimpleNamespace(
+        id="citusdata_community",
+        skip_if_unavailable=True,
+        metadata_expire=-1,
+        repo_gpgcheck=False,
+        gpgcheck=True,
+        _set_key_import=Mock(),
+    )
     packages = []
     monkeypatch.setitem(sys.modules, "dnf", native_manager)
     base = native_manager.Base.return_value
@@ -223,6 +230,56 @@ def test_rpm_metadata_failure_propagates(rpm_resolver):
     base.fill_sack.side_effect = RuntimeError("metadata download failed")
     with pytest.raises(RuntimeError, match="metadata download failed"):
         resolver.resolve_package("citus150_18", "15.0.0", "el9")
+
+
+def test_rpm_authenticates_only_citus_metadata_before_loading(rpm_resolver):
+    resolver, packages, repository, base, _ = rpm_resolver
+    upstream = SimpleNamespace(id="upstream", repo_gpgcheck=False, gpgcheck=True)
+    base.repos.iter_enabled.return_value = [repository, upstream]
+
+    def load_signed_metadata(**_kwargs):
+        assert repository.repo_gpgcheck is True
+        assert repository.gpgcheck is True
+        assert upstream.repo_gpgcheck is False
+        assert upstream.gpgcheck is True
+        # pylint: disable-next=protected-access
+        repository._set_key_import.assert_called_once()
+
+    base.fill_sack.side_effect = load_signed_metadata
+    packages.append(rpm_package("1.el9"))
+    assert (
+        resolver.resolve_package("citus150_18", "15.0.0", "el9")
+        == "0:15.0.0.citus-1.el9.x86_64"
+    )
+    base.sack.query().available().filter.assert_called_once_with(
+        name="citus150_18", reponame="citusdata_community"
+    )
+
+
+def test_rpm_requires_enabled_citus_repository(rpm_resolver):
+    resolver, _, repository, base, _ = rpm_resolver
+    repository.id = "upstream"
+    with pytest.raises(SystemExit, match="Enabled signed Citus repository required"):
+        resolver.resolve_package("citus150_18", "15.0.0", "el9")
+    base.fill_sack.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "fingerprint,accepted",
+    [
+        ("E6FFC1A8E2561FC004D1847F56F4FA441530DF18", True),
+        ("0000000000000000000000000000000000000000", False),
+    ],
+)
+def test_rpm_metadata_key_import_is_pinned(rpm_resolver, fingerprint, accepted):
+    resolver, _, _, _, _ = rpm_resolver
+    assert (
+        # pylint: disable-next=protected-access
+        resolver.CitusMetadataKeyImport()._confirm(
+            "keyid", "userid", fingerprint, "url", 0
+        )
+        is accepted
+    )
 
 
 def test_rpm_uses_distribution_repository_variables(rpm_resolver):

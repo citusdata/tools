@@ -5,6 +5,14 @@ import sys
 import dnf  # pylint: disable=import-error
 import rpm  # pylint: disable=import-error
 
+CITUS_REPOSITORY = "citusdata_community"
+CITUS_METADATA_KEY = "E6FFC1A8E2561FC004D1847F56F4FA441530DF18"
+
+
+class CitusMetadataKeyImport:
+    def _confirm(self, _keyid, _userid, fingerprint, _url, _timestamp):
+        return fingerprint.replace(" ", "").upper() == CITUS_METADATA_KEY
+
 
 def resolve_package(name, product, suffix):
     arch = rpm.expandMacro("%{_arch}")
@@ -14,11 +22,23 @@ def resolve_package(name, product, suffix):
         base.conf.installroot, varsdir=base.conf.varsdir
     )
     base.read_all_repos()
+    citus_enabled = False
     for repo in base.repos.iter_enabled():
         repo.skip_if_unavailable = False
         repo.metadata_expire = 0
+        if repo.id == CITUS_REPOSITORY:
+            repo.repo_gpgcheck = True
+            # DNF exposes its repository key-import callback through this hook.
+            # pylint: disable-next=protected-access
+            repo._set_key_import(CitusMetadataKeyImport())
+            citus_enabled = True
+    if not citus_enabled:
+        sys.exit(f"Enabled signed Citus repository required: {CITUS_REPOSITORY}")
     base.fill_sack(load_system_repo=False)
-    packages = base.sack.query().available().filter(name=name)
+    print(f"Verified signed metadata for {CITUS_REPOSITORY}", file=sys.stderr)
+    packages = (
+        base.sack.query().available().filter(name=name, reponame=CITUS_REPOSITORY)
+    )
 
     best_package = None
     best_label = ("0", "", "")
