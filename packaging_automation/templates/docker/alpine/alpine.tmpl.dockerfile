@@ -12,7 +12,10 @@ LABEL maintainer="Citus Data https://citusdata.com" \
       org.label-schema.schema-version="1.0"
 
 # Build citus and delete all used libraries. Warning: Libraries installed in this section will be deleted after build completion
-RUN apk add --no-cache \
+RUN pgxs="$(pg_config --pgxs)" && \
+    llvm_major="$(sed -n 's/^CLANG = clang-\([0-9][0-9]*\)$/\1/p' "${pgxs%/*}/../Makefile.global")" && \
+    test -n "$llvm_major" && \
+    apk add --no-cache \
             --virtual builddeps \
         build-base \
         krb5-dev \
@@ -20,8 +23,8 @@ RUN apk add --no-cache \
         curl-dev \
         openssl-dev \
         ca-certificates \
-        clang21 \
-        llvm21 \
+        "clang${llvm_major}" \
+        "llvm${llvm_major}" \
         lz4-dev \
         zstd-dev \
         libxslt-dev \
@@ -32,7 +35,7 @@ RUN apk add --no-cache \
     tar xzf "v${VERSION}.tar.gz" && \
     cd "citus-${VERSION}" && \
    ./configure --with-security-flags && \
-    make install && \
+    make install-all && \
     cd .. && \
     rm -rf "citus-${VERSION}" "v${VERSION}.tar.gz" && \
     apk del builddeps

@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import uuid
 from datetime import datetime
 from enum import Enum
@@ -56,7 +57,11 @@ BASE_PATH = pathlib2.Path(__file__).parent.absolute()
 
 
 def update_docker_file_for_latest_postgres(
-    project_version: str, template_path: str, exec_path: str, postgres_version: str
+    project_version: str,
+    template_path: str,
+    exec_path: str,
+    postgres_version: str,
+    package_revision: int = 1,
 ):
     minor_version = get_minor_project_version_for_docker(project_version)
     debian_project_version = project_version.replace("_", "-")
@@ -66,6 +71,7 @@ def update_docker_file_for_latest_postgres(
         docker_templates[SupportedDockerImages.latest],
         minor_version,
         postgres_version,
+        package_revision,
     )
     dest_file_name = f"{exec_path}/{docker_outputs[SupportedDockerImages.latest]}"
     write_to_file(content, dest_file_name)
@@ -103,7 +109,11 @@ def update_docker_file_alpine(
 
 
 def update_docker_file_for_postgres19(
-    project_version: str, template_path: str, exec_path: str, postgres_version: str
+    project_version: str,
+    template_path: str,
+    exec_path: str,
+    postgres_version: str,
+    package_revision: int = 1,
 ):
     minor_version = get_minor_project_version_for_docker(project_version)
     debian_project_version = project_version.replace("_", "-")
@@ -113,6 +123,7 @@ def update_docker_file_for_postgres19(
         docker_templates[SupportedDockerImages.postgres19],
         minor_version,
         postgres_version,
+        package_revision,
     )
     dest_file_name = f"{exec_path}/{docker_outputs[SupportedDockerImages.postgres19]}"
     create_directory_if_not_exists(dest_file_name)
@@ -120,7 +131,11 @@ def update_docker_file_for_postgres19(
 
 
 def update_docker_file_for_postgres18(
-    project_version: str, template_path: str, exec_path: str, postgres_version: str
+    project_version: str,
+    template_path: str,
+    exec_path: str,
+    postgres_version: str,
+    package_revision: int = 1,
 ):
     minor_version = get_minor_project_version_for_docker(project_version)
     debian_project_version = project_version.replace("_", "-")
@@ -130,6 +145,7 @@ def update_docker_file_for_postgres18(
         docker_templates[SupportedDockerImages.postgres18],
         minor_version,
         postgres_version,
+        package_revision,
     )
     dest_file_name = f"{exec_path}/{docker_outputs[SupportedDockerImages.postgres18]}"
     create_directory_if_not_exists(dest_file_name)
@@ -137,7 +153,11 @@ def update_docker_file_for_postgres18(
 
 
 def update_docker_file_for_postgres17(
-    project_version: str, template_path: str, exec_path: str, postgres_version: str
+    project_version: str,
+    template_path: str,
+    exec_path: str,
+    postgres_version: str,
+    package_revision: int = 1,
 ):
     minor_version = get_minor_project_version_for_docker(project_version)
     debian_project_version = project_version.replace("_", "-")
@@ -147,6 +167,7 @@ def update_docker_file_for_postgres17(
         docker_templates[SupportedDockerImages.postgres17],
         minor_version,
         postgres_version,
+        package_revision,
     )
     dest_file_name = f"{exec_path}/{docker_outputs[SupportedDockerImages.postgres17]}"
     create_directory_if_not_exists(dest_file_name)
@@ -189,7 +210,11 @@ def update_changelog(project_version: str, exec_path: str):
             )
 
 
-def update_all_docker_files(project_version: str, exec_path: str):
+def update_all_docker_files(
+    project_version: str, exec_path: str, package_revision: int = 1
+):
+    if not isinstance(package_revision, int) or package_revision < 1:
+        raise ValueError("package_revision must be a positive integer")
     template_path = f"{BASE_PATH}/templates/docker"
     pkgvars_file = f"{exec_path}/pkgvars"
 
@@ -199,23 +224,41 @@ def update_all_docker_files(project_version: str, exec_path: str):
         postgres_17_version,
     ) = read_postgres_versions(pkgvars_file)
 
-    latest_postgres_version = postgres_19_version
+    versions = {
+        version.split(".", 1)[0]: version
+        for version in (postgres_17_version, postgres_18_version, postgres_19_version)
+    }
+    with open(
+        f"{exec_path}/Dockerfile",
+        encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
+        errors=DEFAULT_UNICODE_ERROR_HANDLER,
+    ) as reader:
+        default = re.search(
+            r"^FROM postgres:(\d+)(?:[.\s-]|$)", reader.read(), re.MULTILINE
+        )
+    if not default or default.group(1) not in versions:
+        raise ValueError("Dockerfile must select a configured PostgreSQL major")
+    latest_postgres_version = versions[default.group(1)]
 
     update_docker_file_for_latest_postgres(
-        project_version, template_path, exec_path, latest_postgres_version
+        project_version,
+        template_path,
+        exec_path,
+        latest_postgres_version,
+        package_revision,
     )
     update_regular_docker_compose_file(project_version, template_path, exec_path)
     update_docker_file_alpine(
         project_version, template_path, exec_path, latest_postgres_version
     )
     update_docker_file_for_postgres17(
-        project_version, template_path, exec_path, postgres_17_version
+        project_version, template_path, exec_path, postgres_17_version, package_revision
     )
     update_docker_file_for_postgres18(
-        project_version, template_path, exec_path, postgres_18_version
+        project_version, template_path, exec_path, postgres_18_version, package_revision
     )
     update_docker_file_for_postgres19(
-        project_version, template_path, exec_path, postgres_19_version
+        project_version, template_path, exec_path, postgres_19_version, package_revision
     )
     update_changelog(project_version, exec_path)
 
@@ -238,6 +281,7 @@ if __name__ == "__main__":
     parser.add_argument("--pipeline", action="store_true")
     parser.add_argument("--exec_path")
     parser.add_argument("--is_test", action="store_true")
+    parser.add_argument("--package-revision", type=int, default=1)
     args = parser.parse_args()
 
     if args.pipeline:
@@ -252,7 +296,7 @@ if __name__ == "__main__":
     pr_branch = f"release-{args.prj_ver}-{uuid.uuid4()}"
     run(f"git checkout -b {pr_branch}")
 
-    update_all_docker_files(args.prj_ver, execution_path)
+    update_all_docker_files(args.prj_ver, execution_path, args.package_revision)
     run("git add -A .")
 
     commit_message = f"Bump docker to version {args.prj_ver}"

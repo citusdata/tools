@@ -474,6 +474,7 @@ def process_template_file_with_minor(
     template_file_path: str,
     minor_version: str,
     postgres_version: str = "",
+    package_revision: int = 1,
 ):
     """This function gets the template files, changes tha parameters inside the file and returns the output.
     Template files are stored under packaging_automation/templates and these files include parametric items in the
@@ -487,6 +488,7 @@ def process_template_file_with_minor(
         project_version=project_version,
         postgres_version=postgres_version,
         project_minor_version=minor_version,
+        package_revision=package_revision,
     )
     return f"{rendered_output}\n"
 
