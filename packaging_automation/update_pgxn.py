@@ -1,79 +1,115 @@
 import argparse
 import os
-import uuid
+import re
 
 import pathlib2
 
-from .common_tool_methods import (
-    process_template_file,
-    write_to_file,
-    run,
-    initialize_env,
-    create_pr,
-    remove_cloned_code,
-)
+from .common_tool_methods import get_template_environment, write_to_file
 
-REPO_OWNER = "citusdata"
-PROJECT_NAME = "packaging"
-CHECKOUT_DIR = "pgxn_temp"
 BASE_PATH = pathlib2.Path(__file__).parent.absolute()
+LOWEST_VALID_POSTGRES_MAJOR = 10
+PGXN_VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
 
 
-def update_meta_json(project_version: str, template_path: str, exec_path: str):
-    content = process_template_file(project_version, template_path, "META.tmpl.json")
-    dest_file_name = f"{exec_path}/META.json"
-    write_to_file(content, dest_file_name)
+def _validate_project_version(project_version: str) -> str:
+    if not project_version or not PGXN_VERSION_PATTERN.fullmatch(project_version):
+        raise ValueError(
+            "project_version must be a stable X.Y.Z version like 15.1.0, "
+            f"got '{project_version}'."
+        )
+    return project_version
+
+
+def postgres_min_version(pg_min_major: int) -> str:
+    """Format the minimum supported PostgreSQL major as a PGXN version string."""
+    if pg_min_major < LOWEST_VALID_POSTGRES_MAJOR:
+        raise ValueError(
+            f"pg_min_major must be at least {LOWEST_VALID_POSTGRES_MAJOR}, "
+            f"got {pg_min_major}"
+        )
+    return f"{pg_min_major}.0.0"
+
+
+def _parse_pg_min_major(value: str) -> int:
+    try:
+        major = int(value)
+        postgres_min_version(major)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError(str(err)) from err
+    return major
+
+
+def _render_pgxn_template(template_path: str, template_name: str, **context) -> str:
+    template = get_template_environment(template_path).get_template(template_name)
+    return f"{template.render(**context)}\n"
+
+
+def update_meta_json(
+    project_version: str,
+    template_path: str,
+    exec_path: str,
+    pg_min_major: int,
+):
+    validated_version = _validate_project_version(project_version)
+    content = _render_pgxn_template(
+        template_path,
+        "META.tmpl.json",
+        project_version=validated_version,
+        postgres_min_version=postgres_min_version(pg_min_major),
+    )
+    write_to_file(content, f"{exec_path}/META.json")
 
 
 def update_pkgvars(project_version: str, template_path: str, exec_path: str):
-    content = process_template_file(project_version, template_path, "pkgvars.tmpl")
-    dest_file_name = f"{exec_path}/pkgvars"
-    write_to_file(content, dest_file_name)
+    validated_version = _validate_project_version(project_version)
+    content = _render_pgxn_template(
+        template_path,
+        "pkgvars.tmpl",
+        project_version=validated_version,
+    )
+    write_to_file(content, f"{exec_path}/pkgvars")
 
 
-def update_pgxn_files(project_version: str, template_path: str, exec_path: str):
-    update_meta_json(project_version, template_path, exec_path)
+def update_pgxn_files(
+    project_version: str,
+    template_path: str,
+    exec_path: str,
+    pg_min_major: int,
+):
+    update_meta_json(project_version, template_path, exec_path, pg_min_major)
     update_pkgvars(project_version, template_path, exec_path)
 
 
-if __name__ == "__main__":
+def _parse_project_version(value: str) -> str:
+    try:
+        return _validate_project_version(value)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError(str(err)) from err
+
+
+def parse_arguments(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--prj_ver", required=True)
-    parser.add_argument("--gh_token", required=True)
-    parser.add_argument("--pipeline", action="store_true")
-    parser.add_argument("--exec_path")
-    parser.add_argument("--is_test", action="store_true")
-    args = parser.parse_args()
+    parser.add_argument("--prj_ver", type=_parse_project_version, required=True)
+    parser.add_argument(
+        "--pg_min_major",
+        type=_parse_pg_min_major,
+        required=True,
+        help="Minimum PostgreSQL major version for META.json.",
+    )
+    parser.add_argument("--exec_path", required=True)
+    return parser.parse_args(argv)
 
-    github_token = args.gh_token
-    main_branch = "pgxn-citus"
 
-    if args.pipeline:
-        if not args.exec_path:
-            raise ValueError("exec_path should be defined")
-        execution_path = args.exec_path
-        os.chdir(execution_path)
-    else:
-        execution_path = f"{os.getcwd()}/{CHECKOUT_DIR}"
-        initialize_env(execution_path, PROJECT_NAME, execution_path)
-        os.chdir(execution_path)
-        run(f"git checkout {main_branch}")
-
-    pr_branch = f"pgxn-citus-push-{args.prj_ver}-{uuid.uuid4()}"
-    run(f"git checkout -b {pr_branch}")
+def main(argv=None):
+    args = parse_arguments(argv)
     template_path = f"{BASE_PATH}/templates/pgxn"
-    update_pgxn_files(args.prj_ver, template_path, execution_path)
-    commit_message = f"Bump pgxn to version {args.prj_ver}"
-    run(f'git commit -a -m "{commit_message}"')
-    if not args.is_test:
-        run(f"git push --set-upstream origin {pr_branch}")
-        create_pr(
-            github_token,
-            pr_branch,
-            commit_message,
-            REPO_OWNER,
-            PROJECT_NAME,
-            main_branch,
-        )
-    if not args.is_test and not args.pipeline:
-        remove_cloned_code(execution_path)
+    update_pgxn_files(
+        args.prj_ver,
+        template_path,
+        os.path.abspath(args.exec_path),
+        args.pg_min_major,
+    )
+
+
+if __name__ == "__main__":
+    main()

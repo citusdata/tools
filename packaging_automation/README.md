@@ -93,20 +93,18 @@ python -m  packaging_automation.prepare_release --gh_token <your-personal-token>
 ```
 
 ## Update Package Properties 
-Update package properties script updates debian and redhat package configuration files.
+Update package properties script updates debian and redhat package configuration files in place.
 
 ## Script Usage
 
 Script can be used in projects following: citus, citus-enterprise, pg-auto-failover, pg-auto-failover-enterprise
 
 ## Available flags
-**--gh_token:** Personal access token that is authorized to commit citus/citus-enterprise projects. (Required)
 
 **--prj_name:** Project to be released. Allowed values 'citus' and 'citus-enterprise (Required)
 
-**--tag-name:** Tag to be used for release. should include three level of digits separated by dots starting with v, e.g:
-v10.0.1
-(Required)
+**--tag_name:** Tag to be used for release. Must have three digit groups
+separated by dots starting with v, e.g. v10.0.1. (Required)
 
 **--fancy_ver_no:** If not set default is 1 and fancy versioning is disabled. If set and greater than 1, fancy is enabled
 
@@ -114,20 +112,19 @@ v10.0.1
 
 **--name:** Name to be printed in changelogs (Required)
 
-**--date:**: Date to be printed in changelogs
+**--date:** Date to be printed in changelogs
 
-**--pipeline:** If set, exec path should also be set and exec path will be used as packaging source. If not set, it is evaluated as false and packaging code will be cloned
+**--exec_path:** Path to the packaging checkout to update in place. (Required)
 
-**--exec_path:** If pipeline parameter is used, this parameter should be set. Shows the path of packaging sources
-
-**--is_test:** If true, the branch created will not be published into remote repository
+**--changelog_entry:** Optional custom changelog entry text.
 
 ### Example Usage
 
 ```console
-python -m packaging_automation.update_package_properties --gh_token=${{ secrets.GH_TOKEN }} \
+python -m packaging_automation.update_package_properties \
               --prj_name "${PRJ_NAME}" --tag_name ${{ github.event.inputs.tag_name }} \
-              --email ${{ github.event.inputs.microsoft_email }} --name ${{ github.event.inputs.name }} --pipeline \
+              --email ${{ github.event.inputs.microsoft_email }} \
+              --name ${{ github.event.inputs.name }} \
               --exec_path "$(pwd)"
 ```
 
@@ -173,28 +170,31 @@ tag and installs all SQL upgrade/downgrade scripts.
  python -m  packaging_automation.update_docker --gh_token <your-personal-token>  --prj_ver 15.0.0 --package-revision 2
 ```
 
-## Update Pgxn 
+## Update Pgxn
 
-Update pgxn script updates the files related to pgxn in all-pgxn branch in packaging repo.
+Update pgxn script updates `META.json` and `pkgvars` in place for the `pgxn-citus` branch
+in the packaging repo.
 
 ## Script Usage
 
-Script can be used for  citus version upgrades.
+Script can be used for Citus version upgrades.
 
 ### Available flags
 
-**--gh_token:** Personal access token that is authorized to commit packaging project. (Required)
+**--prj_ver:** Upcoming Citus version to release, e.g. `15.0.0`. (Required)
 
-**--prj_ver:** Upcoming version to be used for release. should include three level of digits separated by dots, e.g:
-10.0.1
-(Required)
+**--pg_min_major:** Minimum PostgreSQL major version for `META.json`
+(integer >= 10). (Required)
 
-**--is_test:** If used, branches would not be pushed remote repository and PR would not be created (Optional)
+**--exec_path:** Path to the packaging checkout to update in place. (Required)
 
 ### Example
 
 ``` console
- python -m  packaging_automation.update_pgxn --gh_token <your-personal-token> --prj_ver 10.0.4
+python -m packaging_automation.update_pgxn \
+  --prj_ver 15.0.0 \
+  --pg_min_major 17 \
+  --exec_path "$(pwd)"
 ```
 
 ## Upload to package cloud 

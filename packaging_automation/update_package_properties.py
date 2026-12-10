@@ -1,7 +1,6 @@
 import argparse
 import os
 import re
-import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -13,19 +12,13 @@ from parameters_validation import validate_parameters, parameter_validation
 from .common_tool_methods import (
     DEFAULT_ENCODING_FOR_FILE_HANDLING,
     DEFAULT_UNICODE_ERROR_HANDLER,
-    create_pr,
     find_nth_occurrence_position,
     get_project_version_from_tag_name,
     get_template_environment,
-    initialize_env,
-    remove_cloned_code,
-    run,
 )
 from .common_validations import is_version, is_tag
 
 BASE_PATH = pathlib2.Path(__file__).parent.absolute()
-REPO_OWNER = "citusdata"
-PROJECT_NAME = "packaging"
 
 
 @dataclass()
@@ -91,10 +84,6 @@ class PackagePropertiesParams:
     name_surname: str = ""
     changelog_date: datetime = datetime.now()
     changelog_entry: str = ""
-
-    @property
-    def changelog_version_entry(self) -> str:
-        return f"{self.project_version}-{self.fancy_version_number}"
 
     @property
     def spec_file_name(self) -> str:
@@ -245,7 +234,8 @@ def prepend_latest_changelog_into_debian_changelog(
         encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
         errors=DEFAULT_UNICODE_ERROR_HANDLER,
     ) as reader:
-        if package_properties_params.changelog_version_entry not in reader.readline():
+        version_token = f"({package_properties_params.debian_changelog_version_header})"
+        if version_token not in reader.readline():
             reader.seek(0, 0)
             old_changelog = reader.read()
             changelog = f"{debian_latest_changelog}{old_changelog}"
@@ -373,80 +363,54 @@ def update_all_changes(
 ):
     validate_package_properties_params_for_update_all_changes(package_properties_params)
     templates_path = f"{BASE_PATH}/templates"
-    update_pkgvars(package_properties_params, templates_path, f"{packaging_path}")
     prepend_latest_changelog_into_debian_changelog(
         package_properties_params, f"{packaging_path}/debian/changelog"
     )
     spec_full_path = f"{packaging_path}/{package_properties_params.spec_file_name}"
     update_rpm_spec(package_properties_params, spec_full_path, templates_path)
+    update_pkgvars(package_properties_params, templates_path, f"{packaging_path}")
 
 
-CHECKOUT_DIR = "update_properties_temp"
-if __name__ == "__main__":
+@validate_parameters
+def _validate_tag_name(tag_name: is_tag(str)) -> str:
+    return tag_name
+
+
+def parse_arguments(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--gh_token", required=True)
-    parser.add_argument("--prj_name", choices=[r.name for r in SupportedProject])
+    parser.add_argument(
+        "--prj_name", required=True, choices=[r.name for r in SupportedProject]
+    )
     parser.add_argument("--tag_name", required=True)
     parser.add_argument("--fancy_ver_no", type=int, choices=range(1, 10), default=1)
     parser.add_argument("--email", required=True)
     parser.add_argument("--name", required=True)
     parser.add_argument("--date")
-    parser.add_argument("--pipeline", action="store_true")
-    parser.add_argument("--exec_path")
-    parser.add_argument("--is_test", action="store_true")
+    parser.add_argument("--exec_path", required=True)
     parser.add_argument("--changelog_entry")
-    arguments = parser.parse_args()
+    return parser.parse_args(argv)
 
-    prj_ver = get_project_version_from_tag_name(arguments.tag_name)
 
-    project = SupportedProject[arguments.prj_name]
-    if arguments.pipeline:
-        if not arguments.exec_path:
-            raise ValueError("exec_path should be defined")
-        execution_path = arguments.exec_path
-        os.chdir(execution_path)
-
-    else:
-        execution_path = f"{os.getcwd()}/{CHECKOUT_DIR}"
-        initialize_env(execution_path, PROJECT_NAME, execution_path)
-        os.chdir(execution_path)
-        run(f"git checkout {project.value.packaging_branch}")
-
-    pr_branch = f"{project.value.packaging_branch}-{prj_ver}-{uuid.uuid4()}"
-    run(f"git checkout -b {pr_branch}")
+def main(argv=None):
+    arguments = parse_arguments(argv)
+    prj_ver = get_project_version_from_tag_name(_validate_tag_name(arguments.tag_name))
     exec_date = (
         datetime.strptime(arguments.date, "%Y.%m.%d %H:%M")
         if arguments.date
         else datetime.now().astimezone()
     )
-    is_tag(arguments.tag_name)
-
-    fancy = arguments.fancy_ver_no > 1
-
     package_properties = PackagePropertiesParams(
-        project=project,
+        project=SupportedProject[arguments.prj_name],
         project_version=prj_ver,
-        fancy=fancy,
+        fancy=arguments.fancy_ver_no > 1,
         fancy_version_number=arguments.fancy_ver_no,
         name_surname=arguments.name,
         microsoft_email=arguments.email,
         changelog_date=exec_date,
         changelog_entry=arguments.changelog_entry,
     )
-    update_all_changes(package_properties, execution_path)
+    update_all_changes(package_properties, os.path.abspath(arguments.exec_path))
 
-    commit_message = f"Bump to {arguments.prj_name} {prj_ver}"
-    run(f'git commit -am "{commit_message}"')
 
-    if not arguments.is_test:
-        run(f"git push --set-upstream origin {pr_branch}")
-        create_pr(
-            arguments.gh_token,
-            pr_branch,
-            commit_message,
-            REPO_OWNER,
-            PROJECT_NAME,
-            project.value.packaging_branch,
-        )
-    if not arguments.is_test and not arguments.pipeline:
-        remove_cloned_code(execution_path)
+if __name__ == "__main__":
+    main()
