@@ -14,9 +14,6 @@ from ..update_docker import (
     update_docker_file_for_latest_postgres,
     update_regular_docker_compose_file,
     update_docker_file_alpine,
-    update_docker_file_for_postgres17,
-    update_docker_file_for_postgres18,
-    update_docker_file_for_postgres19,
     update_changelog,
 )
 
@@ -25,8 +22,6 @@ TEST_BASE_PATH = f"{BASE_PATH}/docker"
 PROJECT_VERSION = "12.0.0"
 
 POSTGRES_19_VERSION = "19.0"
-POSTGRES_18_VERSION = "18.1"
-POSTGRES_17_VERSION = "17.6"
 
 PROJECT_NAME = "citus"
 version_details = get_version_details(PROJECT_VERSION)
@@ -98,72 +93,6 @@ def test_update_docker_file_alpine():
         assert lines[2].strip() == f"FROM postgres:{POSTGRES_19_VERSION}-alpine"
         assert lines[3].strip() == f"ARG VERSION={PROJECT_VERSION}"
         assert len(lines) == 61
-
-
-def test_update_docker_file_for_postgres17():
-    update_docker_file_for_postgres17(
-        PROJECT_VERSION, TEMPLATE_PATH, TEST_BASE_PATH, POSTGRES_17_VERSION
-    )
-    with open(
-        f"{TEST_BASE_PATH}/postgres-17/Dockerfile",
-        "r",
-        encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
-        errors=DEFAULT_UNICODE_ERROR_HANDLER,
-    ) as reader:
-        content = reader.read()
-        lines = content.splitlines()
-        assert lines[2].strip() == f"FROM postgres:{POSTGRES_17_VERSION}"
-        assert lines[3].strip() == f"ARG VERSION={PROJECT_VERSION}"
-        assert (
-            f"postgresql-$PG_MAJOR-{PROJECT_NAME}-"
-            f"{version_details['major']}.{version_details['minor']}=$CITUS_VERSION"
-            in lines[22]
-        )
-        assert len(lines) == 43
-
-
-def test_update_docker_file_for_postgres18():
-    update_docker_file_for_postgres18(
-        PROJECT_VERSION, TEMPLATE_PATH, TEST_BASE_PATH, POSTGRES_18_VERSION
-    )
-    with open(
-        f"{TEST_BASE_PATH}/postgres-18/Dockerfile",
-        "r",
-        encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
-        errors=DEFAULT_UNICODE_ERROR_HANDLER,
-    ) as reader:
-        content = reader.read()
-        lines = content.splitlines()
-        assert lines[2].strip() == f"FROM postgres:{POSTGRES_18_VERSION}"
-        assert lines[3].strip() == f"ARG VERSION={PROJECT_VERSION}"
-        assert (
-            f"postgresql-$PG_MAJOR-{PROJECT_NAME}-"
-            f"{version_details['major']}.{version_details['minor']}=$CITUS_VERSION"
-            in lines[22]
-        )
-        assert len(lines) == 43
-
-
-def test_update_docker_file_for_postgres19():
-    update_docker_file_for_postgres19(
-        PROJECT_VERSION, TEMPLATE_PATH, TEST_BASE_PATH, POSTGRES_19_VERSION
-    )
-    with open(
-        f"{TEST_BASE_PATH}/postgres-19/Dockerfile",
-        "r",
-        encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
-        errors=DEFAULT_UNICODE_ERROR_HANDLER,
-    ) as reader:
-        content = reader.read()
-        lines = content.splitlines()
-        assert lines[2].strip() == f"FROM postgres:{POSTGRES_19_VERSION}"
-        assert lines[3].strip() == f"ARG VERSION={PROJECT_VERSION}"
-        assert (
-            f"postgresql-$PG_MAJOR-{PROJECT_NAME}-"
-            f"{version_details['major']}.{version_details['minor']}=$CITUS_VERSION"
-            in lines[22]
-        )
-        assert len(lines) == 43
 
 
 def test_update_changelog_with_postgres():

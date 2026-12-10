@@ -129,45 +129,49 @@ python -m packaging_automation.update_package_properties \
 ```
 
 
-## Update Docker 
+## Update Docker
 
-Update docker script updates the docker and changelog files in docker repository required for new release of docker
-images after citus/postgres release
+Update docker script updates the Dockerfiles, `docker-compose.yml`, and
+`CHANGELOG.md` in the docker repository for a Citus or PostgreSQL release.
 
 ## Script Usage
 
-Script can be used for both citus version upgrades and PostgreSQL updates.
+The default PostgreSQL major is preserved from the existing root `Dockerfile`.
+Supported PostgreSQL versions are read dynamically from `pkgvars`.
 
 ### Available flags
 
-**--gh_token:** Personal access token that is authorized to commit docker project. (Required)
+**--prj_ver:** Citus version to write directly, e.g. `16.0.0` when moving
+Docker to a new major release. Mutually exclusive with `--source_tag`.
 
-The default PostgreSQL major is preserved from the existing root Dockerfile.
-PostgreSQL minor versions are read from `pkgvars`.
+**--source_tag:** Citus git tag to release, e.g. `v15.1.0`. Mutually exclusive
+with `--prj_ver`.
 
-**--package-revision:** Positive package revision for the exact requested Citus
-product version (default: `1`). For example, `--prj_ver 15.0.0 --package-revision 2`
-generates Debian images pinned to `15.0.0.citus-2`. Alpine builds from the source
-tag and installs all SQL upgrade/downgrade scripts.
+**--package-revision:** Positive package revision for the requested Citus
+version (default: `1`). For example, `--source_tag v15.0.0 --package-revision 2`
+generates Debian images pinned to `15.0.0.citus-2`. Alpine builds from the
+source tag and installs all SQL upgrade and downgrade scripts.
 
-**--prj_ver:** Upcoming version to be used for release. should include three level of digits separated by dots, e.g:
-10.0.1
+**--exec_path:** Path to the docker repository checkout to update in place.
 (Required)
 
-**--is_test:** If used, branches would not be pushed remote repository and PR would not be created (Optional)
+### Example
 
-### Example 
+#### Automated update in CI
 
-#### Citus Upgrade
-
-``` console
- python -m  packaging_automation.update_docker --gh_token <your-personal-token>  --prj_ver 10.0.4
+```console
+python -m packaging_automation.update_docker \
+  --source_tag v15.1.0 \
+  --package-revision 1 \
+  --exec_path "$(pwd)"
 ```
 
-#### Citus package revision update
+#### Move Docker to a new major release
 
-``` console
- python -m  packaging_automation.update_docker --gh_token <your-personal-token>  --prj_ver 15.0.0 --package-revision 2
+```console
+python -m packaging_automation.update_docker \
+  --prj_ver 16.0.0 \
+  --exec_path "$(pwd)"
 ```
 
 ## Update Pgxn
