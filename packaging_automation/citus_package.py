@@ -49,6 +49,7 @@ docker_image_names = {
 }
 
 package_docker_platform_dict = {
+    "almalinux,10": "almalinux/10",
     "almalinux,9": "almalinux/9",
     "almalinux,8": "almalinux/8",
     "centos,8": "el/8",
@@ -332,6 +333,10 @@ def get_postgres_versions(
             if v not in exclude_dict_nightly[platform_key_nightly]
         ]
 
+    if platform == "almalinux/10":
+        release_versions = [v for v in release_versions if v == "19"]
+        nightly_versions = [v for v in nightly_versions if v == "19"]
+
     return release_versions, nightly_versions
 
 
@@ -435,6 +440,11 @@ def build_packages(
     postgress_versions_to_process = (
         release_versions if build_type == BuildType.release else nightly_versions
     )
+
+    if platform == "almalinux/10" and not postgress_versions_to_process:
+        raise ValueError(
+            "AlmaLinux 10 packaging requires PostgreSQL 19 in the selected version matrix"
+        )
 
     if (
         platform_postgres_version_source[os_name]

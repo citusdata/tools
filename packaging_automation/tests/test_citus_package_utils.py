@@ -7,9 +7,12 @@ import pytest
 from .test_utils import generate_new_gpg_key
 from ..citus_package import (
     decode_os_and_release,
+    get_build_platform,
+    get_docker_image_name,
     is_docker_running,
     get_signing_credentials,
     get_postgres_versions,
+    build_packages,
     build_package,
     BuildType,
     sign_packages,
@@ -74,6 +77,48 @@ def test_decode_os_and_release():
 
 def test_is_docker_running():
     assert is_docker_running()
+
+
+def test_almalinux_10_build_platform():
+    platform = get_build_platform(None, "almalinux,10")
+    assert decode_os_and_release(platform) == ("almalinux", "10")
+    assert get_docker_image_name(platform) == "almalinux-10"
+    with pytest.raises(ValueError):
+        decode_os_and_release("ol/10")
+
+
+def test_almalinux_10_postgres_versions(tmp_path, monkeypatch):
+    (tmp_path / "pkgvars").write_text(
+        "pkgname=citus\npkglatest=15.0.0.citus-2\n", encoding="utf8"
+    )
+    (tmp_path / "postgres-matrix.yml").write_text(
+        "version_matrix:\n  - '15.0':\n      postgres_versions: [17, 18, 19]\n",
+        encoding="utf8",
+    )
+    assert get_postgres_versions("almalinux/10", str(tmp_path)) == (["19"], ["19"])
+    assert get_postgres_versions("almalinux/9", str(tmp_path)) == (
+        ["17", "18", "19"],
+        ["17", "18", "19"],
+    )
+    (tmp_path / "postgres-matrix.yml").write_text(
+        "version_matrix:\n  - '15.0':\n      postgres_versions: [17, 18]\n",
+        encoding="utf8",
+    )
+    monkeypatch.setattr(
+        "packaging_automation.citus_package.get_signing_credentials",
+        SigningCredentials,
+    )
+    monkeypatch.setattr(
+        "packaging_automation.citus_package.sign_packages", lambda *args: None
+    )
+    with pytest.raises(ValueError, match="requires PostgreSQL 19"):
+        build_packages(
+            "unused",
+            "almalinux/10",
+            BuildType.release,
+            SigningCredentials("unused", "unused"),
+            InputOutputParameters.build(str(tmp_path), str(tmp_path / "packages")),
+        )
 
 
 def test_get_signing_credentials():

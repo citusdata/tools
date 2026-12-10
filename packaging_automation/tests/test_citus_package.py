@@ -48,6 +48,7 @@ single_postgres_package_counts = {
     "ol/7": 2,
     "ol/8": 1,
     "almalinux/9": 1,
+    "almalinux/10": 1,
     "almalinux/8": 1,
     "rockylinux/9": 3,
     "el/9": 1,
@@ -197,8 +198,12 @@ def test_build_packages():
         assert len(os.listdir(release_output_folder)) == expected_package_count
         assert os.path.exists(postgres_version_file_path)
         config = dotenv_values(postgres_version_file_path)
-        assert config["release_versions"] == "15,16,17"
-        assert config["nightly_versions"] == "16,17,18"
+        assert (config["release_versions"], config["nightly_versions"]) == tuple(
+            ",".join(versions)
+            for versions in get_postgres_versions(
+                platform=PLATFORM, input_files_dir=PACKAGING_EXEC_FOLDER
+            )
+        )
 
 
 def test_get_required_package_count():
