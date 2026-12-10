@@ -86,3 +86,6 @@ jobs:
 
       - name: Downstream package revision selection
         run: python -m pytest -q packaging_automation/tests/test_downstream_package_revision.py
+
+      - name: AlmaLinux 10 packaging inputs
+        run: python -m pytest -q packaging_automation/tests/test_citus_package_utils.py -k test_almalinux_10
