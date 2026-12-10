@@ -4,6 +4,8 @@ black
 click>=8.3.3
 docker
 GitPython>=3.1.62
+# Python 3.14 support.
+greenlet>=3.2.4
 Jinja2
 parameters_validation
 pathlib2
@@ -18,7 +20,8 @@ python-gnupg
 python-string-utils
 PyYAML
 requests
-SQLAlchemy
+# Python 3.14 support.
+SQLAlchemy>=2.0.44
 urllib3>=2.8.0
 wheel>=0.48.0
 python-dotenv
