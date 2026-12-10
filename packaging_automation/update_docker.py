@@ -202,16 +202,22 @@ def update_changelog(project_version: str, exec_path: str, package_revision: int
         encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
         errors=DEFAULT_UNICODE_ERROR_HANDLER,
     ) as reader:
-        if f"({project_version}" not in reader.readline():
-            reader.seek(0, 0)
-            old_changelog = reader.read()
-            changelog = f"{latest_changelog}{old_changelog}"
-            reader.seek(0, 0)
-            reader.write(changelog)
+        old_changelog = reader.read()
+        if old_changelog.startswith(f"### citus-docker v{project_version}.docker ("):
+            revision_note = latest_changelog.splitlines()[2]
+            latest_section = old_changelog.split("\n### ", 1)[0]
+            if package_revision == 1 or revision_note in latest_section.splitlines():
+                raise ValueError(
+                    f"Already using version {project_version} package revision "
+                    f"{package_revision} in the changelog"
+                )
+            header, _, notes = old_changelog.partition("\n")
+            notes = notes.lstrip("\n")
+            changelog = f"{header}\n\n{revision_note}\n{notes}"
         else:
-            raise ValueError(
-                f"Already using version {project_version} in the changelog"
-            )
+            changelog = f"{latest_changelog}{old_changelog}"
+        reader.seek(0, 0)
+        reader.write(changelog)
 
 
 def update_all_docker_files(

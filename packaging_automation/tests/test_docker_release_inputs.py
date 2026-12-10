@@ -4,7 +4,48 @@ import subprocess
 
 import pytest
 
-from ..update_docker import update_all_docker_files
+from ..update_docker import update_all_docker_files, update_changelog
+
+
+@pytest.mark.parametrize("revision", [1, 2])
+def test_duplicate_changelog_update_leaves_file_unchanged(tmp_path, revision):
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("")
+    update_changelog("15.0.0", str(tmp_path), revision)
+    original = changelog.read_bytes()
+    with pytest.raises(ValueError, match="Already using version"):
+        update_changelog("15.0.0", str(tmp_path), revision)
+    assert changelog.read_bytes() == original
+
+
+def test_new_package_revision_reuses_version_section_and_preserves_notes(tmp_path):
+    changelog = tmp_path / "CHANGELOG.md"
+    original = (
+        "### citus-docker v15.0.0.docker (December 01,2026) ###\n\n"
+        "* Bump Citus version to 15.0.0\n"
+        "* Preserve PostgreSQL release notes\n\n"
+        "### citus-docker v14.4.1.docker (December 01,2026) ###\n\n"
+        "* Older release\n"
+    )
+    changelog.write_text(original)
+    update_changelog("15.0.0", str(tmp_path), 2)
+    updated = changelog.read_text()
+    assert updated.count("### citus-docker v15.0.0.docker (") == 1
+    assert updated == original.replace(
+        "\n\n", "\n\n* Use Citus 15.0.0 package revision 2\n", 1
+    )
+    with pytest.raises(ValueError, match="Already using version"):
+        update_changelog("15.0.0", str(tmp_path), 2)
+    assert changelog.read_text() == updated
+
+
+def test_new_product_prepends_section_without_matching_version_prefix(tmp_path):
+    changelog = tmp_path / "CHANGELOG.md"
+    original = "### citus-docker v15.0.0.docker (December 01,2026) ###\n\n* Notes\n"
+    changelog.write_text(original)
+    update_changelog("15.0.0_beta1", str(tmp_path))
+    assert changelog.read_text().startswith("### citus-docker v15.0.0_beta1.docker (")
+    assert changelog.read_text().endswith(original)
 
 
 @pytest.mark.parametrize(
