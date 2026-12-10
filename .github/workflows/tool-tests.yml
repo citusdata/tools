@@ -149,6 +149,9 @@ jobs:
       - name: Unit tests for "Update Pgxn"
         run: python -m pytest -q packaging_automation/tests/test_update_pgxn.py
 
+      - name: Unit tests for "Upload to Packagecloud"
+        run: python -m pytest -q packaging_automation/tests/test_upload_to_package_cloud.py
+
       - name: Packaging Warning Handler
         run: python -m pytest -q packaging_automation/tests/test_packaging_warning_handler.py
 

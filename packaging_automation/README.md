@@ -205,7 +205,8 @@ This script uploads all the rpm and deb packages from given directory into packa
 
 ### Available flags
 
-**--platform:** Personal access token that is authorized to commit packaging project. (Required)
+**--platform:** Target distribution platform, e.g. `debian/trixie` or `el/9`.
+(Required)
 
 **--package_cloud_api_token:** Token required to get authorization from package cloud to upload (Required)
 
@@ -216,6 +217,9 @@ This script uploads all the rpm and deb packages from given directory into packa
 **--current_branch:** Current branch that the pipeline is working on (Required)
 
 **--main_branch:** Main branch that is the script to be executed (Required)
+
+**--skip_existing:** Skip files that packagecloud reports as already uploaded
+instead of failing, so a release upload can be safely re-run. (Optional)
 
 ### Example
 
