@@ -3,7 +3,7 @@ ARG CITUS_VERSION
 # FOrmat should be XY and should not include dots e.g for 10.2.1=>102
 ARG CITUS_MAJOR_VERSION
 ARG PG_MAJOR
-ARG FANCY=1
+ARG FANCY=latest
 ARG HLL_VERSION=2.21.citus-1
 ARG TOPN_VERSION=2.7.1.citus-1
 
@@ -33,7 +33,8 @@ RUN apt-get update \
        ca-certificates \
        curl \
     && curl -s https://install.citusdata.com/community/deb.sh | bash
-RUN apt-get install -y postgresql-${PG_MAJOR}-citus-${CITUS_MAJOR_VERSION}=${CITUS_VERSION}.citus-${FANCY} \
+COPY scripts/install_citus_package.sh /usr/local/bin/
+RUN bash /usr/local/bin/install_citus_package.sh apt postgresql-${PG_MAJOR}-citus-${CITUS_MAJOR_VERSION} "${CITUS_VERSION}" "${FANCY}" \
                        postgresql-$PG_MAJOR-hll=${HLL_VERSION} \
                        postgresql-$PG_MAJOR-topn=${TOPN_VERSION} \
     && rm -rf /var/lib/apt/lists/*12

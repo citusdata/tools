@@ -144,7 +144,13 @@ Script can be used for both citus version upgrades and PostgreSQL updates.
 
 **--gh_token:** Personal access token that is authorized to commit docker project. (Required)
 
-**--postgres_version:** Optional value that could be set when new postgres version needs to be set in docker images
+The default PostgreSQL major is preserved from the existing root Dockerfile.
+PostgreSQL minor versions are read from `pkgvars`.
+
+**--package-revision:** Positive package revision for the exact requested Citus
+product version (default: `1`). For example, `--prj_ver 15.0.0 --package-revision 2`
+generates Debian images pinned to `15.0.0.citus-2`. Alpine builds from the source
+tag and installs all SQL upgrade/downgrade scripts.
 
 **--prj_ver:** Upcoming version to be used for release. should include three level of digits separated by dots, e.g:
 10.0.1
@@ -160,10 +166,10 @@ Script can be used for both citus version upgrades and PostgreSQL updates.
  python -m  packaging_automation.update_docker --gh_token <your-personal-token>  --prj_ver 10.0.4
 ```
 
-#### Citus and PostgreSQL version upgrade
+#### Citus package revision update
 
 ``` console
- python -m  packaging_automation.update_docker --gh_token <your-personal-token>  --prj_ver 10.0.4 --postgres-version 14.0
+ python -m  packaging_automation.update_docker --gh_token <your-personal-token>  --prj_ver 15.0.0 --package-revision 2
 ```
 
 ## Update Pgxn 

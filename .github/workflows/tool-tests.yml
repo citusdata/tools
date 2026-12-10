@@ -76,10 +76,13 @@ jobs:
         run: python -m pytest -q packaging_automation/tests/test_prepare_release_parameters.py
 
       - name: Unit tests for "Update Docker"
-        run: python -m pytest -q packaging_automation/tests/test_update_docker.py
+        run: python -m pytest -q packaging_automation/tests/test_update_docker.py packaging_automation/tests/test_docker_release_inputs.py
 
       - name: Unit tests for "Update Pgxn"
         run: python -m pytest -q packaging_automation/tests/test_update_pgxn.py
 
       - name: Packaging Warning Handler
         run: python -m pytest -q packaging_automation/tests/test_packaging_warning_handler.py
+
+      - name: Downstream package revision selection
+        run: python -m pytest -q packaging_automation/tests/test_downstream_package_revision.py

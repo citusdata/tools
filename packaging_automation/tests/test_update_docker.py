@@ -97,7 +97,7 @@ def test_update_docker_file_alpine():
         lines = content.splitlines()
         assert lines[2].strip() == f"FROM postgres:{POSTGRES_19_VERSION}-alpine"
         assert lines[3].strip() == f"ARG VERSION={PROJECT_VERSION}"
-        assert len(lines) == 58
+        assert len(lines) == 61
 
 
 def test_update_docker_file_for_postgres17():

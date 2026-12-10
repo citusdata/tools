@@ -130,6 +130,24 @@ def test_update_rpm_spec():
         os.remove(spec_file_copy)
 
 
+@pytest.mark.parametrize("project_version", ["15.0.0", "16.1.3"])
+def test_generated_rpm_spec_preserves_downgrade_install_order(
+    tmp_path, project_version
+):
+    spec_file = tmp_path / "citus.spec"
+    copyfile(f"{TEST_BASE_PATH}/files/citus.spec", spec_file)
+    params = default_changelog_param_for_test(CHANGELOG_DATE)
+    params.project_version = project_version
+    update_rpm_spec(params, str(spec_file), f"{BASE_PATH}/templates")
+
+    content = spec_file.read_text()
+    assert (
+        "%make_install\n"
+        "%{__make} -C src/backend/columnar install-downgrades DESTDIR=%{buildroot}\n"
+        "%{__make} -C src/backend/distributed install-downgrades DESTDIR=%{buildroot}\n"
+    ) in content
+
+
 def test_update_rpm_spec_include_10_0_3():
     project_name = "citus"
     spec_file = f"{TEST_BASE_PATH}/files/citus_include_10_2_4.spec"
