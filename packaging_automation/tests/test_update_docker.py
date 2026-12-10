@@ -117,9 +117,9 @@ def test_update_docker_file_for_postgres17():
         assert (
             f"postgresql-$PG_MAJOR-{PROJECT_NAME}-"
             f"{version_details['major']}.{version_details['minor']}=$CITUS_VERSION"
-            in lines[21]
+            in lines[22]
         )
-        assert len(lines) == 42
+        assert len(lines) == 43
 
 
 def test_update_docker_file_for_postgres18():
@@ -139,9 +139,9 @@ def test_update_docker_file_for_postgres18():
         assert (
             f"postgresql-$PG_MAJOR-{PROJECT_NAME}-"
             f"{version_details['major']}.{version_details['minor']}=$CITUS_VERSION"
-            in lines[21]
+            in lines[22]
         )
-        assert len(lines) == 42
+        assert len(lines) == 43
 
 
 def test_update_docker_file_for_postgres19():
@@ -161,9 +161,9 @@ def test_update_docker_file_for_postgres19():
         assert (
             f"postgresql-$PG_MAJOR-{PROJECT_NAME}-"
             f"{version_details['major']}.{version_details['minor']}=$CITUS_VERSION"
-            in lines[21]
+            in lines[22]
         )
-        assert len(lines) == 42
+        assert len(lines) == 43
 
 
 def test_update_changelog_with_postgres():

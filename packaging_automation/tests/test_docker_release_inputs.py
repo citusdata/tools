@@ -79,7 +79,7 @@ def test_docker_release_preserves_default_and_package_revision(
     )
     for path in ["Dockerfile", *(f"postgres-{pg}/Dockerfile" for pg in (17, 18, 19))]:
         assert (
-            f"ENV CITUS_VERSION ${{VERSION}}.citus-{revision}\n"
+            f"ENV CITUS_VERSION=${{VERSION}}.citus-{revision}\n"
             in (tmp_path / path).read_text()
         )
     alpine = (tmp_path / "alpine/Dockerfile").read_text()
@@ -125,7 +125,7 @@ def test_alpine_compiler_selection_uses_pgxs(tmp_path, compiler):
     ).read_text()
     selection = template.split("RUN ", 1)[1].split("    apk add", 1)[0]
     result = subprocess.run(
-        ["sh", "-ec", selection + 'printf "%s" "$llvm_major"'],
+        ["sh", "-ec", selection + 'printf "%s" "$LLVM_MAJOR"'],
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
         capture_output=True,
         text=True,
@@ -136,3 +136,35 @@ def test_alpine_compiler_selection_uses_pgxs(tmp_path, compiler):
     else:
         assert result.returncode == 0, result.stderr
         assert result.stdout == compiler.split("-")[1]
+
+
+def test_templates_reproduce_docker_master_dockerfiles(tmp_path):
+    (tmp_path / "Dockerfile").write_text("FROM postgres:18.7\n", encoding="utf-8")
+    (tmp_path / "pkgvars").write_text(
+        "postgres_19_version=19.0\n"
+        "postgres_18_version=18.7\n"
+        "postgres_17_version=17.12\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "CHANGELOG.md").write_text("", encoding="utf-8")
+    (tmp_path / "alpine").mkdir()
+
+    update_all_docker_files("15.0.0", str(tmp_path), package_revision=2)
+
+    verify_dir = Path(__file__).parent / "files/verify"
+    assert (tmp_path / "Dockerfile").read_text(encoding="utf-8") == (
+        verify_dir / "expected_docker_master_15.0.0_latest.txt"
+    ).read_text(encoding="utf-8")
+    assert (tmp_path / "alpine/Dockerfile").read_text(encoding="utf-8") == (
+        verify_dir / "expected_docker_master_15.0.0_alpine.txt"
+    ).read_text(encoding="utf-8")
+    pg17_expected = (
+        verify_dir / "expected_docker_master_15.0.0_postgres_17.txt"
+    ).read_text(encoding="utf-8")
+    for pg_major, pg_version in (("17", "17.12"), ("18", "18.7"), ("19", "19.0")):
+        expected = pg17_expected.replace("postgres-17", f"postgres-{pg_major}").replace(
+            "FROM postgres:17.12", f"FROM postgres:{pg_version}"
+        )
+        assert (tmp_path / f"postgres-{pg_major}/Dockerfile").read_text(
+            encoding="utf-8"
+        ) == expected
