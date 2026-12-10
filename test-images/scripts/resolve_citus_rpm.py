@@ -24,6 +24,9 @@ def resolve_package(name, product, suffix):
     base.read_all_repos()
     citus_enabled = False
     for repo in base.repos.iter_enabled():
+        if repo.id != CITUS_REPOSITORY:
+            repo.disable()
+            continue
         repo.skip_if_unavailable = False
         repo.metadata_expire = 0
         if repo.id == CITUS_REPOSITORY:

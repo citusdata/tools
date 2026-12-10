@@ -165,6 +165,7 @@ def rpm_resolver(monkeypatch):
         metadata_expire=-1,
         repo_gpgcheck=False,
         gpgcheck=True,
+        disable=Mock(),
         _set_key_import=Mock(),
     )
     packages = []
@@ -232,9 +233,14 @@ def test_rpm_metadata_failure_propagates(rpm_resolver):
         resolver.resolve_package("citus150_18", "15.0.0", "el9")
 
 
-def test_rpm_authenticates_only_citus_metadata_before_loading(rpm_resolver):
+@pytest.mark.parametrize(
+    "unrelated", ["baseos", "pgdg-common", "citusdata_community-source"]
+)
+def test_rpm_authenticates_only_citus_metadata_before_loading(rpm_resolver, unrelated):
     resolver, packages, repository, base, _ = rpm_resolver
-    upstream = SimpleNamespace(id="upstream", repo_gpgcheck=False, gpgcheck=True)
+    upstream = SimpleNamespace(
+        id=unrelated, repo_gpgcheck=False, gpgcheck=True, disable=Mock()
+    )
     base.repos.iter_enabled.return_value = [repository, upstream]
 
     def load_signed_metadata(**_kwargs):
@@ -242,6 +248,8 @@ def test_rpm_authenticates_only_citus_metadata_before_loading(rpm_resolver):
         assert repository.gpgcheck is True
         assert upstream.repo_gpgcheck is False
         assert upstream.gpgcheck is True
+        upstream.disable.assert_called_once_with()
+        repository.disable.assert_not_called()
         # pylint: disable-next=protected-access
         repository._set_key_import.assert_called_once()
 

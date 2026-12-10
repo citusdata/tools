@@ -180,17 +180,21 @@ def create_directory_if_not_exists(dest_file_name):
         os.makedirs(dir_name)
 
 
-def get_new_changelog_entry(project_version: str):
+def get_new_changelog_entry(project_version: str, package_revision: int = 1):
     header = f"### citus-docker v{project_version}.docker ({datetime.strftime(datetime.now(), '%B %d,%Y')}) ###\n"
     citus_bump_str = f"\n* Bump Citus version to {project_version}\n"
+    if package_revision != 1:
+        citus_bump_str = (
+            f"\n* Use Citus {project_version} package revision {package_revision}\n"
+        )
 
     changelog_entry = f"{header}{citus_bump_str}"
     changelog_entry = f"{changelog_entry}\n"
     return changelog_entry
 
 
-def update_changelog(project_version: str, exec_path: str):
-    latest_changelog = get_new_changelog_entry(project_version)
+def update_changelog(project_version: str, exec_path: str, package_revision: int = 1):
+    latest_changelog = get_new_changelog_entry(project_version, package_revision)
     changelog_file_path = f"{exec_path}/CHANGELOG.md"
     with open(
         changelog_file_path,
@@ -213,7 +217,11 @@ def update_changelog(project_version: str, exec_path: str):
 def update_all_docker_files(
     project_version: str, exec_path: str, package_revision: int = 1
 ):
-    if not isinstance(package_revision, int) or package_revision < 1:
+    if (
+        isinstance(package_revision, bool)
+        or not isinstance(package_revision, int)
+        or package_revision < 1
+    ):
         raise ValueError("package_revision must be a positive integer")
     template_path = f"{BASE_PATH}/templates/docker"
     pkgvars_file = f"{exec_path}/pkgvars"
@@ -225,17 +233,16 @@ def update_all_docker_files(
     ) = read_postgres_versions(pkgvars_file)
 
     versions = {
-        version.split(".", 1)[0]: version
-        for version in (postgres_17_version, postgres_18_version, postgres_19_version)
+        "17": postgres_17_version,
+        "18": postgres_18_version,
+        "19": postgres_19_version,
     }
     with open(
         f"{exec_path}/Dockerfile",
         encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
         errors=DEFAULT_UNICODE_ERROR_HANDLER,
     ) as reader:
-        default = re.search(
-            r"^FROM postgres:(\d+)(?:[.\s-]|$)", reader.read(), re.MULTILINE
-        )
+        default = re.search(r"^FROM postgres:(\d+)(?!\d)", reader.read(), re.MULTILINE)
     if not default or default.group(1) not in versions:
         raise ValueError("Dockerfile must select a configured PostgreSQL major")
     latest_postgres_version = versions[default.group(1)]
@@ -260,7 +267,7 @@ def update_all_docker_files(
     update_docker_file_for_postgres19(
         project_version, template_path, exec_path, postgres_19_version, package_revision
     )
-    update_changelog(project_version, exec_path)
+    update_changelog(project_version, exec_path, package_revision)
 
 
 def read_postgres_versions(pkgvars_file: str) -> Tuple[str, str, str]:
@@ -300,6 +307,8 @@ if __name__ == "__main__":
     run("git add -A .")
 
     commit_message = f"Bump docker to version {args.prj_ver}"
+    if args.package_revision != 1:
+        commit_message += f", package revision {args.package_revision}"
     run(f'git commit -m "{commit_message}"')
     if not args.is_test:
         run(f"git push --set-upstream origin {pr_branch}")

@@ -7,21 +7,35 @@ import pytest
 from ..update_docker import update_all_docker_files
 
 
-@pytest.mark.parametrize("default_major,revision", [(17, 1), (18, 2), (19, 2)])
+@pytest.mark.parametrize(
+    "default_major,postgres_19_version,revision",
+    [
+        (17, "19.0", 1),
+        (18, "19beta3", 2),
+        (19, "19.0", 2),
+        (19, "19beta3", 2),
+        (19, "19rc1", 2),
+    ],
+)
 def test_docker_release_preserves_default_and_package_revision(
-    tmp_path, default_major, revision
+    tmp_path, default_major, postgres_19_version, revision
 ):
-    (tmp_path / "Dockerfile").write_text(f"FROM postgres:{default_major}.0\n")
+    default_version = {17: "17.12", 18: "18.7", 19: postgres_19_version}[default_major]
+    (tmp_path / "Dockerfile").write_text(f"FROM postgres:{default_version}\n")
     (tmp_path / "pkgvars").write_text(
-        "postgres_17_version=17.12\npostgres_18_version=18.7\npostgres_19_version=19.0\n"
+        "postgres_17_version=17.12\npostgres_18_version=18.7\n"
+        f"postgres_19_version={postgres_19_version}\n"
     )
     (tmp_path / "CHANGELOG.md").write_text("")
     (tmp_path / "alpine").mkdir()
 
     update_all_docker_files("15.0.0", str(tmp_path), revision)
 
-    default_version = {17: "17.12", 18: "18.7", 19: "19.0"}[default_major]
     assert f"FROM postgres:{default_version}\n" in (tmp_path / "Dockerfile").read_text()
+    assert (
+        f"FROM postgres:{postgres_19_version}\n"
+        in (tmp_path / "postgres-19/Dockerfile").read_text()
+    )
     for path in ["Dockerfile", *(f"postgres-{pg}/Dockerfile" for pg in (17, 18, 19))]:
         assert (
             f"ENV CITUS_VERSION ${{VERSION}}.citus-{revision}\n"
@@ -30,17 +44,23 @@ def test_docker_release_preserves_default_and_package_revision(
     alpine = (tmp_path / "alpine/Dockerfile").read_text()
     assert f"FROM postgres:{default_version}-alpine\n" in alpine
     assert "make install-all &&" in alpine
+    changelog = (tmp_path / "CHANGELOG.md").read_text()
+    if revision == 1:
+        assert "* Bump Citus version to 15.0.0\n" in changelog
+    else:
+        assert f"* Use Citus 15.0.0 package revision {revision}\n" in changelog
 
 
-@pytest.mark.parametrize("revision", [0, -1, "2"])
+@pytest.mark.parametrize("revision", [0, -1, "2", True, False])
 def test_invalid_package_revision_fails_before_writing(tmp_path, revision):
     with pytest.raises(ValueError, match="positive integer"):
         update_all_docker_files("15.0.0", str(tmp_path), revision)
     assert not list(tmp_path.iterdir())
 
 
-def test_unconfigured_default_fails_before_writing(tmp_path):
-    original = "FROM postgres:16.0\n"
+@pytest.mark.parametrize("default", ["16.0", "190beta3", "latest"])
+def test_unconfigured_default_fails_before_writing(tmp_path, default):
+    original = f"FROM postgres:{default}\n"
     (tmp_path / "Dockerfile").write_text(original)
     (tmp_path / "pkgvars").write_text(
         "postgres_17_version=17.12\npostgres_18_version=18.7\npostgres_19_version=19.0\n"
