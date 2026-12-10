@@ -1,0 +1,44 @@
+name: Set up Citus tools
+description: >
+  Install Python 3.12 and packaging_automation dependencies from this tools checkout
+  and add it to PYTHONPATH so callers can run python -m tools.packaging_automation.<script>.
+
+outputs:
+  tools_path:
+    description: Absolute path to the checked-out citusdata/tools repository root.
+    value: ${{ steps.export-tools.outputs.tools_path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+
+    - name: Install system packages
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          libcurl4-openssl-dev \
+          libssl-dev \
+          python3-testresources
+
+    - name: Install Python dependencies
+      shell: bash
+      run: |
+        python -m pip install --no-cache-dir \
+          -r "${GITHUB_ACTION_PATH}/../../../packaging_automation/requirements.txt"
+
+    - name: Export tools on PYTHONPATH
+      id: export-tools
+      shell: bash
+      run: |
+        set -euo pipefail
+        tools_root="$(cd "${GITHUB_ACTION_PATH}/../../.." && pwd -P)"
+        pkg_parent="${RUNNER_TEMP}/citus-tools-pythonpath"
+        mkdir -p "${pkg_parent}"
+        ln -sfn "${tools_root}" "${pkg_parent}/tools"
+        echo "PYTHONPATH=${pkg_parent}${PYTHONPATH:+:${PYTHONPATH}}" >> "${GITHUB_ENV}"
+        echo "tools_path=${tools_root}" >> "${GITHUB_OUTPUT}"
