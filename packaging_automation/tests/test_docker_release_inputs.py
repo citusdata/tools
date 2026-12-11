@@ -1,9 +1,11 @@
 import os
 from pathlib import Path
 import subprocess
+from unittest.mock import patch
 
 import pytest
 
+from .. import update_docker
 from ..update_docker import main, update_all_docker_files, update_changelog
 
 
@@ -213,16 +215,17 @@ def test_updates_docker_files_in_place_without_git_or_token(tmp_path):
     initial_head = _git(repo_dir, "rev-parse", "HEAD")
     cwd_before = os.getcwd()
 
-    main(
-        [
-            "--source_tag",
-            "v15.1.0",
-            "--package-revision",
-            "2",
-            "--exec_path",
-            str(repo_dir),
-        ]
-    )
+    with patch.object(update_docker, "verify_apt_packages_published"):
+        main(
+            [
+                "--source_tag",
+                "v15.1.0",
+                "--package-revision",
+                "2",
+                "--exec_path",
+                str(repo_dir),
+            ]
+        )
 
     assert os.getcwd() == cwd_before
     assert _git(repo_dir, "rev-parse", "--abbrev-ref", "HEAD") == "master"

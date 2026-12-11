@@ -16,6 +16,12 @@ from .common_tool_methods import (
     write_to_file,
 )
 from .common_validations import parse_citus_source_tag
+from .docker_release_policy import (
+    decide_docker_release,
+    read_current_docker_release,
+    required_apt_packages,
+    verify_apt_packages_published,
+)
 
 POSTGRES_TEMPLATE = "postgres/postgres.tmpl.dockerfile"
 POSTGRES_VERSION_KEY_PATTERN = re.compile(r"^postgres_(\d+)_version$")
@@ -253,6 +259,17 @@ def update_all_docker_files(
     update_changelog(project_version, exec_path, package_revision)
 
 
+def parse_bool_flag(value: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in ("true", "1", "yes"):
+        return True
+    if normalized in ("false", "0", "no"):
+        return False
+    raise argparse.ArgumentTypeError(
+        f"Expected a boolean value (true/false), got '{value}'."
+    )
+
+
 def parse_arguments(argv=None):
     parser = argparse.ArgumentParser()
     version_group = parser.add_mutually_exclusive_group(required=True)
@@ -266,25 +283,63 @@ def parse_arguments(argv=None):
     )
     parser.add_argument("--exec_path", required=True)
     parser.add_argument("--package-revision", type=_parse_package_revision, default=1)
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--force_docker",
+        nargs="?",
+        const=True,
+        default=None,
+        type=parse_bool_flag,
+        help=(
+            "Also update Docker for a patch release on the current Citus line. "
+            "Accepts a bare flag or true/false. Only valid with --source_tag."
+        ),
+    )
+    args = parser.parse_args(argv)
+
+    if args.force_docker is not None and args.source_tag is None:
+        parser.error("--force_docker can only be used with --source_tag")
+    args.force_docker = bool(args.force_docker)
+    return args
 
 
-def resolve_project_version(
-    source_tag: Optional[str], project_version: Optional[str]
-) -> str:
-    if source_tag is not None:
-        return parse_citus_source_tag(source_tag).version
-    return parse_citus_source_tag(f"v{project_version or ''}").version
+def _evaluate_source_tag_release(
+    source_tag: str,
+    package_revision: int,
+    force_docker: bool,
+    execution_path: str,
+) -> Optional[str]:
+    target = parse_citus_source_tag(source_tag)
+    current = read_current_docker_release(f"{execution_path}/Dockerfile")
+    decision = decide_docker_release(
+        current,
+        target,
+        package_revision,
+        force_docker=force_docker,
+    )
+    print(decision.message)
+    if not decision.should_update:
+        return None
+    versions = read_postgres_versions(f"{execution_path}/pkgvars")
+    required = required_apt_packages(target, package_revision, versions.keys())
+    verify_apt_packages_published(required)
+    return target.version
 
 
 def main(argv=None):
     args = parse_arguments(argv)
-    project_version = resolve_project_version(args.source_tag, args.prj_ver)
-    update_all_docker_files(
-        project_version,
-        os.path.abspath(args.exec_path),
-        args.package_revision,
-    )
+    execution_path = os.path.abspath(args.exec_path)
+    if args.source_tag is not None:
+        project_version = _evaluate_source_tag_release(
+            args.source_tag,
+            args.package_revision,
+            args.force_docker,
+            execution_path,
+        )
+        if project_version is None:
+            return
+    else:
+        project_version = parse_citus_source_tag(f"v{args.prj_ver or ''}").version
+    update_all_docker_files(project_version, execution_path, args.package_revision)
 
 
 if __name__ == "__main__":
