@@ -754,16 +754,15 @@ def get_supported_postgres_release_versions(
         encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
         errors=DEFAULT_UNICODE_ERROR_HANDLER,
     ) as reader:
-        yaml_content = yaml.load(reader, yaml.BaseLoader)
+        yaml_content = yaml.load(reader, yaml.BaseLoader) or {}
 
     versions_dictionary = {}
-    for version_info in yaml_content["version_matrix"]:
-        versions_dictionary[list(version_info.keys())[0]] = version_info[
-            list(version_info.keys())[0]
-        ]["postgres_versions"]
-    release_versions = match_release_version(versions_dictionary, package_version)
-
-    return release_versions
+    for version_info in yaml_content.get("version_matrix") or []:
+        version_key = list(version_info.keys())[0]
+        versions_dictionary[version_key] = version_info[version_key][
+            "postgres_versions"
+        ]
+    return match_release_version(versions_dictionary, package_version)
 
 
 def get_supported_postgres_nightly_versions(
@@ -785,34 +784,59 @@ def get_supported_postgres_nightly_versions(
     return nightly_versions
 
 
+def _strip_release_stage(package_version: str) -> str:
+    return re.split(r"[-_]", package_version, maxsplit=1)[0]
+
+
+def _major_version(version: str) -> int:
+    return int(_strip_release_stage(version).split(".", maxsplit=1)[0])
+
+
 def match_release_version(versions_dictionary, package_version: str):
-    versions = list(versions_dictionary.keys())
+    if not versions_dictionary:
+        raise ValueError("postgres-matrix version_matrix is empty")
+
+    clean_version = _strip_release_stage(package_version)
     numeric_versions_of_config: Dict[int, str] = {}
-    for version in versions:
+    configured_majors = set()
+    for version in versions_dictionary:
         numeric_versions_of_config[get_numeric_counterpart_of_version(version)] = (
             version
         )
-    package_version_numeric = get_numeric_counterpart_of_version(package_version)
+        configured_majors.add(_major_version(version))
+
+    sorted_numerics = sorted(numeric_versions_of_config)
+    package_version_numeric = get_numeric_counterpart_of_version(clean_version)
+
+    if package_version_numeric < sorted_numerics[0]:
+        return list(versions_dictionary[numeric_versions_of_config[sorted_numerics[0]]])
+
+    target_major = _major_version(clean_version)
+    if target_major not in configured_majors:
+        raise ValueError(
+            f"No postgres-matrix entry for Citus major {target_major} "
+            f"(version {package_version})"
+        )
 
     if package_version_numeric in numeric_versions_of_config:
         version_in_str = numeric_versions_of_config[package_version_numeric]
     else:
-        last_smallest_version = -1
-        for numeric_version in numeric_versions_of_config:
+        last_smallest_version = sorted_numerics[0]
+        for numeric_version in sorted_numerics:
             if numeric_version > package_version_numeric:
                 break
-
             last_smallest_version = numeric_version
+        version_in_str = numeric_versions_of_config[last_smallest_version]
 
-        if last_smallest_version < 0:
-            version_in_str = versions[0]
-        else:
-            version_in_str = numeric_versions_of_config[last_smallest_version]
-
-    return versions_dictionary[version_in_str]
+    return list(versions_dictionary[version_in_str])
 
 
 def get_numeric_counterpart_of_version(package_version: str):
+    if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", package_version):
+        raise ValueError(
+            "Version must have 2 or 3 numeric parts like 15.0 or 15.0.0, "
+            f"got '{package_version}'"
+        )
     numbers_in_version = package_version.split(".")
     # add a 0 if version is minor to calculate and match for patch releases accurately
     if len(numbers_in_version) == 2:
