@@ -252,6 +252,11 @@ def render_docker_files(
         )
 
 
+def render_current_docker_files(exec_path: str) -> None:
+    current = read_current_docker_release(f"{exec_path}/Dockerfile")
+    render_docker_files(current.version, exec_path, current.package_revision)
+
+
 def update_all_docker_files(
     project_version: str, exec_path: str, package_revision: int = 1
 ):
@@ -272,17 +277,28 @@ def parse_bool_flag(value: str) -> bool:
 
 def parse_arguments(argv=None):
     parser = argparse.ArgumentParser()
-    version_group = parser.add_mutually_exclusive_group(required=True)
-    version_group.add_argument(
+    mode_group = parser.add_mutually_exclusive_group(required=True)
+    mode_group.add_argument(
         "--prj_ver",
         help="Citus version to write directly, e.g. 15.1.0.",
     )
-    version_group.add_argument(
+    mode_group.add_argument(
         "--source_tag",
         help="Citus git tag to release, e.g. v15.1.0.",
     )
+    mode_group.add_argument(
+        "--render_only",
+        action="store_true",
+        help=(
+            "Re-render Dockerfiles from templates and pkgvars keeping the "
+            "current Citus version and package revision, without updating "
+            "CHANGELOG.md or running the release rule."
+        ),
+    )
     parser.add_argument("--exec_path", required=True)
-    parser.add_argument("--package-revision", type=_parse_package_revision, default=1)
+    parser.add_argument(
+        "--package-revision", type=_parse_package_revision, default=None
+    )
     parser.add_argument(
         "--force_docker",
         nargs="?",
@@ -298,6 +314,10 @@ def parse_arguments(argv=None):
 
     if args.force_docker is not None and args.source_tag is None:
         parser.error("--force_docker can only be used with --source_tag")
+    if args.render_only and args.package_revision is not None:
+        parser.error("--package-revision cannot be used with --render_only")
+    if args.package_revision is None:
+        args.package_revision = 1
     args.force_docker = bool(args.force_docker)
     return args
 
@@ -328,6 +348,9 @@ def _evaluate_source_tag_release(
 def main(argv=None):
     args = parse_arguments(argv)
     execution_path = os.path.abspath(args.exec_path)
+    if args.render_only:
+        render_current_docker_files(execution_path)
+        return
     if args.source_tag is not None:
         project_version = _evaluate_source_tag_release(
             args.source_tag,

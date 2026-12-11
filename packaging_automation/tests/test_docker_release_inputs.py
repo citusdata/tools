@@ -266,3 +266,77 @@ def test_dynamic_pkgvars_generates_only_configured_postgres_majors(tmp_path):
     assert "FROM postgres:18.7-alpine\n" in (repo_dir / "alpine/Dockerfile").read_text(
         encoding="utf-8"
     )
+
+
+def _snapshot_docker_tree(repo_dir: Path):
+    tracked = [
+        "Dockerfile",
+        "docker-compose.yml",
+        "alpine/Dockerfile",
+        "postgres-17/Dockerfile",
+        "postgres-18/Dockerfile",
+        "postgres-19/Dockerfile",
+        "CHANGELOG.md",
+    ]
+    return {rel: (repo_dir / rel).read_text(encoding="utf-8") for rel in tracked}
+
+
+def _create_rendered_docker_dir(
+    tmp_path: Path, version: str = "15.0.0", revision: int = 2
+) -> Path:
+    repo_dir = tmp_path / "docker"
+    repo_dir.mkdir()
+    (repo_dir / "Dockerfile").write_text("FROM postgres:18.7\n", encoding="utf-8")
+    (repo_dir / "pkgvars").write_text(
+        "postgres_17_version=17.12\n"
+        "postgres_18_version=18.7\n"
+        "postgres_19_version=19.0\n",
+        encoding="utf-8",
+    )
+    (repo_dir / "CHANGELOG.md").write_text("", encoding="utf-8")
+    (repo_dir / "alpine").mkdir()
+    main(
+        [
+            "--prj_ver",
+            version,
+            "--package-revision",
+            str(revision),
+            "--exec_path",
+            str(repo_dir),
+        ]
+    )
+    return repo_dir
+
+
+@pytest.mark.parametrize(("version", "revision"), [("15.0.0", 2), ("15.0.0-rc.1", 1)])
+def test_render_only_changes_nothing_on_up_to_date_tree(tmp_path, version, revision):
+    repo_dir = _create_rendered_docker_dir(tmp_path, version=version, revision=revision)
+    before = _snapshot_docker_tree(repo_dir)
+
+    with patch.object(update_docker, "verify_apt_packages_published") as apt_check:
+        main(["--exec_path", str(repo_dir), "--render_only"])
+
+    apt_check.assert_not_called()
+    assert _snapshot_docker_tree(repo_dir) == before
+
+
+def test_render_only_updates_only_changed_postgres_dockerfile(tmp_path):
+    repo_dir = _create_rendered_docker_dir(tmp_path)
+    before = _snapshot_docker_tree(repo_dir)
+    (repo_dir / "pkgvars").write_text(
+        "postgres_17_version=17.13\n"
+        "postgres_18_version=18.7\n"
+        "postgres_19_version=19.0\n",
+        encoding="utf-8",
+    )
+
+    with patch.object(update_docker, "verify_apt_packages_published") as apt_check:
+        main(["--exec_path", str(repo_dir), "--render_only"])
+
+    apt_check.assert_not_called()
+    after = _snapshot_docker_tree(repo_dir)
+    changed = [path for path in before if after[path] != before[path]]
+    assert changed == ["postgres-17/Dockerfile"]
+    assert "FROM postgres:17.13\n" in after["postgres-17/Dockerfile"]
+    assert "ARG VERSION=15.0.0\n" in after["postgres-17/Dockerfile"]
+    assert "ENV CITUS_VERSION=${VERSION}.citus-2\n" in after["postgres-17/Dockerfile"]
