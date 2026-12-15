@@ -258,7 +258,105 @@ def test_manual_tags_trigger_refuses_mismatched_dockerfile_version(
     build_mock.assert_not_called()
 
 
-def test_manual_tags_trigger_rejects_invalid_inputs():
+def test_tag_push_publishes_matching_version(tmp_path, monkeypatch):
+    checkout_dir = _create_detached_tag_checkout(tmp_path)
+    monkeypatch.chdir(checkout_dir)
+
+    with patch.object(publish_docker, "run_buildx_build") as build_mock:
+        main(
+            [
+                "--pipeline_trigger_type",
+                "push",
+                "--github_ref",
+                "refs/tags/v15.1.0",
+                "--image_type",
+                "latest",
+            ]
+        )
+
+    build_mock.assert_called_once_with(
+        dockerfile="Dockerfile",
+        platforms="linux/amd64",
+        image_tags=[
+            "citusdata/citus:15",
+            "citusdata/citus:15.1",
+            "citusdata/citus:15.1.0",
+        ],
+        will_image_be_published=True,
+    )
+
+
+def test_tag_push_refuses_mismatched_dockerfile_version(tmp_path, monkeypatch):
+    (tmp_path / "Dockerfile").write_text(
+        _dockerfile_content("15.0.0", 1), encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    with patch.object(publish_docker, "run_buildx_build") as build_mock:
+        with pytest.raises(ValueError, match="ARG VERSION=15.0.0.*v15.0.1"):
+            main(
+                [
+                    "--pipeline_trigger_type",
+                    "push",
+                    "--github_ref",
+                    "refs/tags/v15.0.1",
+                    "--is_test",
+                ]
+            )
+
+    build_mock.assert_not_called()
+
+
+def test_tag_push_refuses_prerelease_tag(tmp_path, monkeypatch):
+    (tmp_path / "Dockerfile").write_text(
+        _dockerfile_content("15.1.0_beta1", 1), encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    with patch.object(publish_docker, "run_buildx_build") as build_mock:
+        with pytest.raises(ValueError, match="stable release tag"):
+            main(
+                [
+                    "--pipeline_trigger_type",
+                    "push",
+                    "--github_ref",
+                    "refs/tags/v15.1.0_beta1",
+                    "--image_type",
+                    "latest",
+                    "--is_test",
+                ]
+            )
+
+    build_mock.assert_not_called()
+
+
+def test_branch_push_builds_main_image_without_tag_check(tmp_path, monkeypatch):
+    _git(tmp_path, "init", "-b", "master")
+    monkeypatch.chdir(tmp_path)
+
+    with patch.object(publish_docker, "run_buildx_build") as build_mock:
+        main(
+            [
+                "--pipeline_trigger_type",
+                "push",
+                "--github_ref",
+                "refs/heads/master",
+                "--image_type",
+                "latest",
+                "--is_test",
+            ]
+        )
+
+    build_mock.assert_called_once_with(
+        dockerfile="Dockerfile",
+        platforms="linux/amd64",
+        image_tags=["citusdata/citus:latest"],
+        will_image_be_published=False,
+    )
+
+
+def test_manual_tags_trigger_rejects_invalid_inputs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     with patch.object(publish_docker, "run_buildx_build") as build_mock:
         with pytest.raises(ValueError, match="stable release tag"):
             main(
@@ -273,7 +371,6 @@ def test_manual_tags_trigger_rejects_invalid_inputs():
                     "v15.1.0_beta1",
                     "--image_type",
                     "latest",
-                    "--is_test",
                 ]
             )
 
@@ -288,7 +385,6 @@ def test_manual_tags_trigger_rejects_invalid_inputs():
                     "tags",
                     "--image_type",
                     "latest",
-                    "--is_test",
                 ]
             )
 
@@ -305,7 +401,6 @@ def test_manual_tags_trigger_rejects_invalid_inputs():
                     "v15.1.0",
                     "--image_type",
                     "latest",
-                    "--is_test",
                 ]
             )
     build_mock.assert_not_called()

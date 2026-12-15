@@ -261,8 +261,9 @@ instead of failing, so a release upload can be safely re-run. (Optional)
 ## Publish Docker
 
 This script builds and publishes Citus Docker images from a checkout of the
-docker repository. For `workflow_call` and manual `tags` runs, it verifies that
-the checked-out `Dockerfile` has the same `ARG VERSION` as the release tag
+docker repository. For release tag runs (tag `push`, `workflow_call`, and
+manual `tags`), it requires a stable release tag like `v15.1.0` and verifies
+that the checked-out `Dockerfile` has the same `ARG VERSION` as the tag
 (newer commits that only bump the package revision still match).
 
 ### Available flags
