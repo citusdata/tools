@@ -95,7 +95,7 @@ def get_minor_project_version(project_version: str) -> str:
 
 
 def project_version_contains_release_stage(project_version: str) -> bool:
-    return "_" in project_version
+    return "_" in project_version or "-" in project_version
 
 
 def get_minor_project_version_for_docker(project_version: str) -> str:
@@ -196,11 +196,11 @@ def is_merge_commit(commit: Commit):
 
 @validate_parameters
 def get_version_details(version: is_version(str)) -> Dict[str, str]:
-    version_parts = version.split(".")
+    version_parts = version.split(".", 2)
     release_stage = "stable"
     assert len(version_parts) == 3
     if project_version_contains_release_stage(version):
-        stage_parts = version_parts[2].split("_")
+        stage_parts = re.split(r"[_-]", version_parts[2], maxsplit=1)
         release_stage = stage_parts[1]
     return {
         "major": version_parts[0],

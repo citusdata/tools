@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from ..update_docker import update_all_docker_files, update_changelog
+from ..update_docker import main, update_all_docker_files, update_changelog
 
 
 @pytest.mark.parametrize("revision", [1, 2])
@@ -162,9 +162,104 @@ def test_templates_reproduce_docker_master_dockerfiles(tmp_path):
         verify_dir / "expected_docker_master_15.0.0_postgres_17.txt"
     ).read_text(encoding="utf-8")
     for pg_major, pg_version in (("17", "17.12"), ("18", "18.7"), ("19", "19.0")):
-        expected = pg17_expected.replace("postgres-17", f"postgres-{pg_major}").replace(
+        expected = pg17_expected.replace(
             "FROM postgres:17.12", f"FROM postgres:{pg_version}"
         )
         assert (tmp_path / f"postgres-{pg_major}/Dockerfile").read_text(
             encoding="utf-8"
         ) == expected
+
+
+def _git(repo_dir: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args], cwd=repo_dir, check=True, capture_output=True, text=True
+    )
+    return result.stdout.strip()
+
+
+def _create_docker_checkout(tmp_path: Path, pkgvars_text: str, default_from: str):
+    repo_dir = tmp_path / "docker"
+    repo_dir.mkdir()
+    (repo_dir / "Dockerfile").write_text(
+        f"FROM postgres:{default_from}\n"
+        "ARG VERSION=15.0.0\n"
+        "ENV CITUS_VERSION=${VERSION}.citus-2\n",
+        encoding="utf-8",
+    )
+    (repo_dir / "pkgvars").write_text(pkgvars_text, encoding="utf-8")
+    (repo_dir / "CHANGELOG.md").write_text(
+        "### citus-docker v15.0.0.docker (December 09, 2026) ###\n\n"
+        "* Bump Citus version to 15.0.0 with binary package revision 2\n",
+        encoding="utf-8",
+    )
+    (repo_dir / "alpine").mkdir()
+
+    _git(repo_dir, "init", "-b", "master")
+    _git(repo_dir, "config", "user.name", "Test User")
+    _git(repo_dir, "config", "user.email", "test@example.com")
+    _git(repo_dir, "add", ".")
+    _git(repo_dir, "commit", "-m", "initial")
+    return repo_dir
+
+
+def test_updates_docker_files_in_place_without_git_or_token(tmp_path):
+    repo_dir = _create_docker_checkout(
+        tmp_path,
+        "postgres_17_version=17.12\n"
+        "postgres_18_version=18.7\n"
+        "postgres_19_version=19.0\n",
+        "18.7",
+    )
+    initial_head = _git(repo_dir, "rev-parse", "HEAD")
+    cwd_before = os.getcwd()
+
+    main(
+        [
+            "--source_tag",
+            "v15.1.0",
+            "--package-revision",
+            "2",
+            "--exec_path",
+            str(repo_dir),
+        ]
+    )
+
+    assert os.getcwd() == cwd_before
+    assert _git(repo_dir, "rev-parse", "--abbrev-ref", "HEAD") == "master"
+    assert _git(repo_dir, "rev-parse", "HEAD") == initial_head
+    assert "ARG VERSION=15.1.0\n" in (repo_dir / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    assert "ENV CITUS_VERSION=${VERSION}.citus-2\n" in (
+        repo_dir / "postgres-18/Dockerfile"
+    ).read_text(encoding="utf-8")
+    assert 'image: "citusdata/citus:15.1.0"' in (
+        repo_dir / "docker-compose.yml"
+    ).read_text(encoding="utf-8")
+
+
+def test_dynamic_pkgvars_generates_only_configured_postgres_majors(tmp_path):
+    repo_dir = _create_docker_checkout(
+        tmp_path,
+        "postgres_18_version=18.7\npostgres_20_version=20.0\n",
+        "18.7",
+    )
+
+    main(
+        [
+            "--prj_ver",
+            "15.1.0",
+            "--exec_path",
+            str(repo_dir),
+        ]
+    )
+
+    assert (repo_dir / "postgres-18/Dockerfile").exists()
+    assert (repo_dir / "postgres-20/Dockerfile").exists()
+    assert not (repo_dir / "postgres-17/Dockerfile").exists()
+    assert "FROM postgres:18.7\n" in (repo_dir / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    assert "FROM postgres:18.7-alpine\n" in (repo_dir / "alpine/Dockerfile").read_text(
+        encoding="utf-8"
+    )
