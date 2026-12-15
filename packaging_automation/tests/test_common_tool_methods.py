@@ -8,8 +8,10 @@ from unittest.mock import MagicMock
 
 
 import pathlib2
+import pytest
 
 from .test_utils import generate_new_gpg_key
+from ..citus_package import get_postgres_versions
 from ..common_tool_methods import (
     DEFAULT_ENCODING_FOR_FILE_HANDLING,
     DEFAULT_UNICODE_ERROR_HANDLER,
@@ -397,3 +399,80 @@ def test_get_supported_postgres_versions():
         f"{TEST_BASE_PATH}/files/postgres-matrix/postgres-matrix-success.yml"
     )
     assert postgres_nightly_versions_10_2_1 == (["12", "13", "14"])
+
+
+def test_postgres_matrix_fails_when_citus_major_is_missing(tmp_path):
+    matrix_path = tmp_path / "postgres-matrix.yml"
+    matrix_path.write_text(
+        "version_matrix:\n"
+        "  - 14.0:\n"
+        "      postgres_versions: [16, 17, 18]\n"
+        "  - 15.0:\n"
+        "      postgres_versions: [17, 18, 19]\n",
+        encoding="utf-8",
+    )
+
+    assert get_supported_postgres_release_versions(str(matrix_path), "15.1.0") == [
+        "17",
+        "18",
+        "19",
+    ]
+    assert get_supported_postgres_release_versions(str(matrix_path), "15.0.0-rc1") == [
+        "17",
+        "18",
+        "19",
+    ]
+    assert get_supported_postgres_release_versions(str(matrix_path), "13.0.0") == [
+        "16",
+        "17",
+        "18",
+    ]
+
+    with pytest.raises(ValueError, match="Citus major 16"):
+        get_supported_postgres_release_versions(str(matrix_path), "16.0.0")
+    with pytest.raises(ValueError, match="Citus major 16"):
+        get_supported_postgres_release_versions(str(matrix_path), "16.0.0-beta1")
+    with pytest.raises(ValueError, match="2 or 3 numeric parts"):
+        get_supported_postgres_release_versions(str(matrix_path), "16")
+
+
+def test_get_postgres_versions_applies_excludes_without_stdout(tmp_path, capsys):
+    (tmp_path / "pkgvars").write_text(
+        "pkgname=citus\npkglatest=15.0.0.citus-1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "postgres-matrix.yml").write_text(
+        "version_matrix:\n"
+        "  - 14.0:\n"
+        "      postgres_versions: [16, 17, 18]\n"
+        "  - 15.0:\n"
+        "      postgres_versions: [17, 18, 19]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pg_exclude.yml").write_text(
+        "exclude:\n"
+        "  release:\n"
+        "    all: [17]\n"
+        "    el/8: [19]\n"
+        "  nightly:\n"
+        "    el/8: [19]\n",
+        encoding="utf-8",
+    )
+
+    release_versions, nightly_versions = get_postgres_versions(
+        platform="el/8", input_files_dir=str(tmp_path)
+    )
+    assert release_versions == ["18"]
+    assert nightly_versions == ["17", "18"]
+
+    override_release, _ = get_postgres_versions(
+        platform="el/8", input_files_dir=str(tmp_path), package_version="14.2.0"
+    )
+    assert override_release == ["16", "18"]
+
+    with pytest.raises(ValueError, match="Citus major 16"):
+        get_postgres_versions(
+            platform="el/8", input_files_dir=str(tmp_path), package_version="16.0.0"
+        )
+
+    assert capsys.readouterr().out == ""

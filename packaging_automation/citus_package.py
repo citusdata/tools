@@ -298,39 +298,34 @@ def sign_packages(
         print("DEB signing finished successfully.")
 
 
+def _excluded_versions(exclude_dict: Dict[str, List[str]], platform: str) -> set:
+    return set(exclude_dict.get("all", [])) | set(exclude_dict.get(platform, []))
+
+
 def get_postgres_versions(
-    platform: str, input_files_dir: str
+    platform: str,
+    input_files_dir: str,
+    package_version: Optional[str] = None,
 ) -> Tuple[List[str], List[str]]:
-    package_version = get_package_version_without_release_stage_from_pkgvars(
-        input_files_dir
+    resolved_version = (
+        get_package_version_without_release_stage_from_pkgvars(input_files_dir)
+        if package_version is None
+        else package_version
     )
+    matrix_path = f"{input_files_dir}/{POSTGRES_MATRIX_FILE_NAME}"
     release_versions = get_supported_postgres_release_versions(
-        f"{input_files_dir}/{POSTGRES_MATRIX_FILE_NAME}", package_version
+        matrix_path, resolved_version
     )
-    nightly_versions = get_supported_postgres_nightly_versions(
-        f"{input_files_dir}/{POSTGRES_MATRIX_FILE_NAME}"
-    )
+    nightly_versions = get_supported_postgres_nightly_versions(matrix_path)
 
     exclude_dict_release, exclude_dict_nightly = get_exclude_dict(
         input_files_dir=input_files_dir
     )
+    release_excluded = _excluded_versions(exclude_dict_release, platform)
+    nightly_excluded = _excluded_versions(exclude_dict_nightly, platform)
 
-    platform_key_release = "all" if "all" in exclude_dict_release else platform
-    platform_key_nightly = "all" if "all" in exclude_dict_nightly else platform
-
-    if exclude_dict_release and platform_key_release in exclude_dict_release:
-        release_versions = [
-            v
-            for v in release_versions
-            if v not in exclude_dict_release[platform_key_release]
-        ]
-
-    if exclude_dict_nightly and platform_key_nightly in exclude_dict_nightly:
-        nightly_versions = [
-            v
-            for v in nightly_versions
-            if v not in exclude_dict_nightly[platform_key_nightly]
-        ]
+    release_versions = [v for v in release_versions if v not in release_excluded]
+    nightly_versions = [v for v in nightly_versions if v not in nightly_excluded]
 
     return release_versions, nightly_versions
 
@@ -527,13 +522,12 @@ def get_exclude_dict(input_files_dir: str) -> Tuple[Dict, Dict]:
             encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
             errors=DEFAULT_UNICODE_ERROR_HANDLER,
         ) as reader:
-            yaml_content = yaml.load(reader, yaml.BaseLoader)
-            for os_release, pg_versions in yaml_content["exclude"]["release"].items():
-                print(f"{os_release} {pg_versions}")
-                exclude_dict_release[os_release] = pg_versions
-            for os_release, pg_versions in yaml_content["exclude"]["nightly"].items():
-                print(f"{os_release} {pg_versions}")
-                exclude_dict_nightly[os_release] = pg_versions
+            yaml_content = yaml.load(reader, yaml.BaseLoader) or {}
+        exclude_section = yaml_content.get("exclude") or {}
+        for os_release, pg_versions in (exclude_section.get("release") or {}).items():
+            exclude_dict_release[os_release] = pg_versions
+        for os_release, pg_versions in (exclude_section.get("nightly") or {}).items():
+            exclude_dict_nightly[os_release] = pg_versions
     return exclude_dict_release, exclude_dict_nightly
 
 
