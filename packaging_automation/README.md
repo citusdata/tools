@@ -1,6 +1,7 @@
 ## Python Environment Installation
 
-Before using script, you need to make sure that Python >= 3.10 is installed in your system.
+Before using these scripts, make sure Python 3.10 through 3.14 is installed.
+See `packaging_automation/requirements.in` for dependency version constraints.
 
 ### Clone Tools Repository
 
