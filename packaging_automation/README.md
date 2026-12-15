@@ -144,13 +144,19 @@ Supported PostgreSQL versions are read dynamically from `pkgvars`.
 **--prj_ver:** Citus version to write directly, e.g. `16.0.0` when moving
 Docker to a new major release. Mutually exclusive with `--source_tag`.
 
-**--source_tag:** Citus git tag to release, e.g. `v15.1.0`. Mutually exclusive
-with `--prj_ver`.
+**--source_tag:** Citus git tag to release, e.g. `v15.1.0`. Applies the Docker
+release rule (see `packaging_automation/docker_release_policy.py`) and checks
+that the exact Debian packages exist in packagecloud before editing files.
+Mutually exclusive with `--prj_ver`.
 
 **--package-revision:** Positive package revision for the requested Citus
 version (default: `1`). For example, `--source_tag v15.0.0 --package-revision 2`
 generates Debian images pinned to `15.0.0.citus-2`. Alpine builds from the
 source tag and installs all SQL upgrade and downgrade scripts.
+
+**--force_docker:** Also update Docker for a patch release on the current Docker
+line (see `packaging_automation/docker_release_policy.py`). Accepts a bare flag
+or `true`/`false` (default: `false`). Only valid with `--source_tag`. (Optional)
 
 **--exec_path:** Path to the docker repository checkout to update in place.
 (Required)
