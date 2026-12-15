@@ -172,13 +172,16 @@ def publish_docker_image_on_push(
     docker_image_type: DockerImageType, github_ref: str, will_image_be_published: bool
 ):
     triggering_event_info, resource_name = decode_triggering_event_info(github_ref)
-    for regular_image_type in regular_images_to_be_built(docker_image_type):
-        if triggering_event_info == GithubTriggerEventSource.branch_push:
+    if triggering_event_info == GithubTriggerEventSource.branch_push:
+        for regular_image_type in regular_images_to_be_built(docker_image_type):
             publish_main_docker_images(regular_image_type, will_image_be_published)
-        else:
-            publish_tagged_docker_images(
-                regular_image_type, resource_name, will_image_be_published
-            )
+    else:
+        _publish_release_tag_images(
+            docker_image_type,
+            resource_name,
+            will_image_be_published,
+            field_name="github_ref tag",
+        )
 
 
 def _require_stable_release_tag(tag_name: str, field_name: str) -> str:
@@ -198,7 +201,7 @@ def _require_tag_ref_for_workflow_call(github_ref: str) -> str:
             "workflow_call requires a tag ref (refs/tags/<tag>), "
             f"got '{github_ref}'."
         )
-    return _require_stable_release_tag(resource_name, "github_ref tag")
+    return resource_name
 
 
 def _verify_dockerfile_matches_tag(
@@ -226,15 +229,30 @@ def _verify_dockerfile_matches_tag(
         )
 
 
-def publish_docker_image_on_workflow_call(
-    docker_image_type: DockerImageType, github_ref: str, will_image_be_published: bool
-):
-    tag_name = _require_tag_ref_for_workflow_call(github_ref)
+def _publish_release_tag_images(
+    docker_image_type: DockerImageType,
+    tag_name: str,
+    will_image_be_published: bool,
+    field_name: str,
+) -> None:
+    _require_stable_release_tag(tag_name, field_name)
     _verify_dockerfile_matches_tag(tag_name)
     for regular_image_type in regular_images_to_be_built(docker_image_type):
         publish_tagged_docker_images(
             regular_image_type, tag_name, will_image_be_published
         )
+
+
+def publish_docker_image_on_workflow_call(
+    docker_image_type: DockerImageType, github_ref: str, will_image_be_published: bool
+):
+    tag_name = _require_tag_ref_for_workflow_call(github_ref)
+    _publish_release_tag_images(
+        docker_image_type,
+        tag_name,
+        will_image_be_published,
+        field_name="github_ref tag",
+    )
 
 
 def publish_docker_image_on_schedule(
@@ -259,10 +277,12 @@ def publish_docker_image_manually(
     elif manual_trigger_type_param == ManualTriggerType.tags:
         if not tag_name:
             raise ValueError("tag_name is required when manual_trigger_type is 'tags'.")
-        _require_stable_release_tag(tag_name, "tag_name")
-        _verify_dockerfile_matches_tag(tag_name)
-        for it in regular_images_to_be_built(docker_image_type):
-            publish_tagged_docker_images(it, tag_name, will_image_be_published)
+        _publish_release_tag_images(
+            docker_image_type,
+            tag_name,
+            will_image_be_published,
+            field_name="tag_name",
+        )
     elif manual_trigger_type_param == ManualTriggerType.nightly:
         publish_nightly_docker_image(will_image_be_published)
 
