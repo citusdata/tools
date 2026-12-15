@@ -142,17 +142,24 @@ Supported PostgreSQL versions are read dynamically from `pkgvars`.
 ### Available flags
 
 **--prj_ver:** Citus version to write directly, e.g. `16.0.0` when moving
-Docker to a new major release. Mutually exclusive with `--source_tag`.
+Docker to a new major release. Mutually exclusive with `--source_tag` and
+`--render_only`.
 
 **--source_tag:** Citus git tag to release, e.g. `v15.1.0`. Applies the Docker
 release rule (see `packaging_automation/docker_release_policy.py`) and checks
 that the exact Debian packages exist in packagecloud before editing files.
-Mutually exclusive with `--prj_ver`.
+Mutually exclusive with `--prj_ver` and `--render_only`.
+
+**--render_only:** Re-render Dockerfiles from templates and `pkgvars` keeping
+the current `ARG VERSION` and package revision in `Dockerfile`. Does not edit
+`CHANGELOG.md` or run the release rule. Mutually exclusive with `--prj_ver` and
+`--source_tag`.
 
 **--package-revision:** Positive package revision for the requested Citus
 version (default: `1`). For example, `--source_tag v15.0.0 --package-revision 2`
 generates Debian images pinned to `15.0.0.citus-2`. Alpine builds from the
-source tag and installs all SQL upgrade and downgrade scripts.
+source tag and installs all SQL upgrade and downgrade scripts. Cannot be used
+with `--render_only`.
 
 **--force_docker:** Also update Docker for a patch release on the current Docker
 line (see `packaging_automation/docker_release_policy.py`). Accepts a bare flag
@@ -178,6 +185,14 @@ python -m packaging_automation.update_docker \
 python -m packaging_automation.update_docker \
   --prj_ver 16.0.0 \
   --exec_path "$(pwd)"
+```
+
+#### Re-render Dockerfiles after a PostgreSQL minor bump in pkgvars
+
+```console
+python -m packaging_automation.update_docker \
+  --exec_path "$(pwd)" \
+  --render_only
 ```
 
 ## Update Pgxn
