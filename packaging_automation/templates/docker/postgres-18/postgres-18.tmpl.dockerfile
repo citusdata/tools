@@ -11,14 +11,15 @@ LABEL maintainer="Citus Data https://citusdata.com" \
       org.label-schema.version=${VERSION} \
       org.label-schema.schema-version="1.0"
 
-ENV CITUS_VERSION ${VERSION}.citus-{{package_revision}}
+ENV CITUS_VERSION=${VERSION}.citus-{{package_revision}}
 
 # install Citus
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        ca-certificates \
        curl \
-    && curl -s https://install.citusdata.com/community/deb.sh | bash \
+    && curl -fsSL https://install.citusdata.com/community/deb.sh | bash \
     && apt-get install -y postgresql-$PG_MAJOR-citus-{{project_minor_version}}=$CITUS_VERSION \
                           postgresql-$PG_MAJOR-hll=2.21.citus-1 \
                           postgresql-$PG_MAJOR-topn=2.7.1.citus-1 \

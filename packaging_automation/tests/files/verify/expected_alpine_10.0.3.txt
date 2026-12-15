@@ -12,9 +12,9 @@ LABEL maintainer="Citus Data https://citusdata.com" \
       org.label-schema.schema-version="1.0"
 
 # Build citus and delete all used libraries. Warning: Libraries installed in this section will be deleted after build completion
-RUN pgxs="$(pg_config --pgxs)" && \
-    llvm_major="$(sed -n 's/^CLANG = clang-\([0-9][0-9]*\)$/\1/p' "${pgxs%/*}/../Makefile.global")" && \
-    test -n "$llvm_major" && \
+RUN LLVM_MAJOR="$(sed -n 's/^CLANG[[:space:]]*=[[:space:]]*.*clang-\([0-9][0-9]*\).*$/\1/p' \
+        "$(pg_config --pgxs | sed 's@/makefiles/pgxs.mk$@/Makefile.global@')")" && \
+    test -n "$LLVM_MAJOR" && \
     apk add --no-cache \
             --virtual builddeps \
         build-base \
@@ -23,8 +23,8 @@ RUN pgxs="$(pg_config --pgxs)" && \
         curl-dev \
         openssl-dev \
         ca-certificates \
-        "clang${llvm_major}" \
-        "llvm${llvm_major}" \
+        "clang${LLVM_MAJOR}" \
+        "llvm${LLVM_MAJOR}" \
         lz4-dev \
         zstd-dev \
         libxslt-dev \
