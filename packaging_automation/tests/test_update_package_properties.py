@@ -1,5 +1,6 @@
 import os
 import re
+import subprocess
 from datetime import datetime
 from shutil import copyfile
 
@@ -15,6 +16,7 @@ from ..update_package_properties import (
     SupportedProject,
     debian_changelog_header,
     get_rpm_changelog,
+    main,
     prepend_latest_changelog_into_debian_changelog,
     spec_file_name,
     update_rpm_spec,
@@ -253,3 +255,92 @@ def test_regex():
             "### citus v10.0.3 (March 16, 2021) ###",
         )
     )
+
+
+def _git(repo_dir, *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args], cwd=repo_dir, check=True, capture_output=True, text=True
+    )
+    return result.stdout.strip()
+
+
+def _create_packaging_checkout(tmp_path):
+    (tmp_path / "debian").mkdir()
+    copyfile(f"{TEST_BASE_PATH}/files/pkgvars", tmp_path / "pkgvars")
+    copyfile(
+        f"{TEST_BASE_PATH}/files/debian.changelog.refer",
+        tmp_path / "debian/changelog",
+    )
+    copyfile(f"{TEST_BASE_PATH}/files/citus.spec", tmp_path / "citus.spec")
+    _git(tmp_path, "init", "-b", "all-citus")
+    _git(tmp_path, "config", "user.email", "release@citusdata.com")
+    _git(tmp_path, "config", "user.name", "Release Bot")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "initial")
+    return tmp_path
+
+
+def test_updates_packaging_files_in_place_without_git_or_token(tmp_path):
+    repo = _create_packaging_checkout(tmp_path)
+    original_cwd = os.getcwd()
+    before_head = _git(repo, "rev-parse", "HEAD")
+
+    main(
+        [
+            "--prj_name",
+            "citus",
+            "--tag_name",
+            "v15.1.0",
+            "--email",
+            MICROSOFT_EMAIL,
+            "--name",
+            NAME_SURNAME,
+            "--fancy_ver_no",
+            "2",
+            "--date",
+            "2026.12.10 12:00",
+            "--exec_path",
+            str(repo),
+        ]
+    )
+
+    assert os.getcwd() == original_cwd
+    assert _git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "all-citus"
+    assert _git(repo, "rev-parse", "HEAD") == before_head
+    assert "pkglatest=15.1.0.citus-2" in (repo / "pkgvars").read_text(encoding="utf-8")
+    assert "citus (15.1.0.citus-2) stable; urgency=low" in (
+        repo / "debian/changelog"
+    ).read_text(encoding="utf-8")
+    assert "15.1.0.citus-2" in (repo / "citus.spec").read_text(encoding="utf-8")
+
+
+def test_rerun_for_same_version_fails_without_changing_files(tmp_path):
+    repo = _create_packaging_checkout(tmp_path)
+    args = [
+        "--prj_name",
+        "citus",
+        "--tag_name",
+        "v15.1.0",
+        "--email",
+        MICROSOFT_EMAIL,
+        "--name",
+        NAME_SURNAME,
+        "--fancy_ver_no",
+        "2",
+        "--date",
+        "2026.12.10 12:00",
+        "--exec_path",
+        str(repo),
+    ]
+    main(args)
+
+    before_pkgvars = (repo / "pkgvars").read_text(encoding="utf-8")
+    before_changelog = (repo / "debian/changelog").read_text(encoding="utf-8")
+    before_spec = (repo / "citus.spec").read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError, match="debian changelog"):
+        main(args)
+
+    assert (repo / "pkgvars").read_text(encoding="utf-8") == before_pkgvars
+    assert (repo / "debian/changelog").read_text(encoding="utf-8") == before_changelog
+    assert (repo / "citus.spec").read_text(encoding="utf-8") == before_spec
