@@ -150,6 +150,9 @@ jobs:
           packaging_automation/tests/test_docker_release_inputs.py
           packaging_automation/tests/test_docker_release_policy.py
 
+      - name: Unit tests for "Publish Docker" CLI
+        run: python -m pytest -q packaging_automation/tests/test_publish_docker_cli.py
+
       - name: Unit tests for "Update Pgxn"
         run: python -m pytest -q packaging_automation/tests/test_update_pgxn.py
 

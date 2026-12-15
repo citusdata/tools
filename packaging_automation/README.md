@@ -258,28 +258,39 @@ instead of failing, so a release upload can be safely re-run. (Optional)
           --main_branch ${MAIN_BRANCH}
 ```
 
-## Publish docker
-This script builds and publishes given docker image type
+## Publish Docker
 
-## Script Usage
-Script executes docker build on given image type and publishes the docker image with related tags
+This script builds and publishes Citus Docker images from a checkout of the
+docker repository. For `workflow_call` and manual `tags` runs, it verifies that
+the checked-out `Dockerfile` has the same `ARG VERSION` as the release tag
+(newer commits that only bump the package revision still match).
 
 ### Available flags
 
-**--github_ref:** Github Action parameter denoting tag or branch name depending on trigger type . (Required)
+**--github_ref:** Git ref being built, such as `refs/heads/master` or
+`refs/tags/v15.1.0`. (Required)
 
-**--pipeline_trigger_type:** Pipeline trigger type. Available option: push,schedule, workflow_dispatch (Required)
+**--pipeline_trigger_type:** Trigger source. Choices: `push`, `schedule`,
+`workflow_dispatch`, `workflow_call`. For `workflow_call`, `--github_ref` must
+be a `refs/tags/<tag>` ref. (Required)
 
-**--tag_name:** Tag name if trigger type is push and
+**--manual_trigger_type:** Required when `--pipeline_trigger_type` is
+`workflow_dispatch`. Choices: `main`, `tags`, `nightly`.
 
-**--manual_trigger_type:** Trigger type when executing the script manually. Available options: main,tags,nightly (Required)
+**--tag_name:** Release tag such as `v15.1.0`. Required when
+`--manual_trigger_type` is `tags`; must not be set for `main` or `nightly`.
 
-**--image_type:** Image type to be published. Available options: latest,alpine,nightly, postgre12
+**--image_type:** Image variant to build (`latest`, `alpine`, `nightly`,
+`postgres_17`, `postgres_18`, `postgres_19`). When omitted, builds all regular
+variants. (Optional)
+
+**--is_test:** Build without pushing images to the registry. (Optional)
 
 ### Example
 
-``` console
-            python -m  tools.packaging_automation.publish_docker  --pipeline_trigger_type "${GITHUB_EVENT_NAME}" \
-            --exec_path "$(pwd)" --tag_name ${{ github.event.inputs.tag_name }} \
-            --manual_trigger_type ${{ github.event.inputs.trigger_type }}
+```console
+python -m tools.packaging_automation.publish_docker \
+  --pipeline_trigger_type workflow_call \
+  --github_ref "refs/tags/v15.1.0" \
+  --image_type postgres_18
 ```
