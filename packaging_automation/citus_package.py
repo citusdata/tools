@@ -422,6 +422,13 @@ def build_packages(
     release_versions, nightly_versions = get_postgres_versions(
         platform, input_output_parameters.input_files_dir
     )
+    postgress_versions_to_process = (
+        release_versions if build_type == BuildType.release else nightly_versions
+    )
+    if platform == "almalinux/10" and not postgress_versions_to_process:
+        raise ValueError(
+            "AlmaLinux 10 packaging requires PostgreSQL 19 in the selected version matrix"
+        )
 
     signing_credentials = get_signing_credentials(
         signing_credentials.secret_key, signing_credentials.passphrase
@@ -437,14 +444,6 @@ def build_packages(
 
     if not signing_credentials.passphrase:
         raise ValueError("PACKAGING_PASSPHRASE should not be null or empty")
-    postgress_versions_to_process = (
-        release_versions if build_type == BuildType.release else nightly_versions
-    )
-
-    if platform == "almalinux/10" and not postgress_versions_to_process:
-        raise ValueError(
-            "AlmaLinux 10 packaging requires PostgreSQL 19 in the selected version matrix"
-        )
 
     if (
         platform_postgres_version_source[os_name]
