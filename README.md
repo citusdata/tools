@@ -28,6 +28,8 @@ repositories' signature settings are unchanged.
 Direct image builds can still use `--build-arg FANCY=1` (or another explicit
 revision) to retain the old exact-revision installation behavior.
 Other legacy/direct-CLI images retain their existing defaults.
+AlmaLinux 10 packaging builders are separately limited to PostgreSQL 19;
+the existing AlmaLinux 8/9 and Oracle Linux platform mappings are unchanged.
 Alpine is not a downstream package-test platform: its separate image-publishing
 templates build from source and are not changed by this selection policy.
 

@@ -49,6 +49,7 @@ docker_image_names = {
 }
 
 package_docker_platform_dict = {
+    "almalinux,10": "almalinux/10",
     "almalinux,9": "almalinux/9",
     "almalinux,8": "almalinux/8",
     "centos,8": "el/8",
@@ -327,6 +328,10 @@ def get_postgres_versions(
     release_versions = [v for v in release_versions if v not in release_excluded]
     nightly_versions = [v for v in nightly_versions if v not in nightly_excluded]
 
+    if platform == "almalinux/10":
+        release_versions = [v for v in release_versions if v == "19"]
+        nightly_versions = [v for v in nightly_versions if v == "19"]
+
     return release_versions, nightly_versions
 
 
@@ -412,6 +417,13 @@ def build_packages(
     release_versions, nightly_versions = get_postgres_versions(
         platform, input_output_parameters.input_files_dir
     )
+    postgress_versions_to_process = (
+        release_versions if build_type == BuildType.release else nightly_versions
+    )
+    if platform == "almalinux/10" and not postgress_versions_to_process:
+        raise ValueError(
+            "AlmaLinux 10 packaging requires PostgreSQL 19 in the selected version matrix"
+        )
 
     signing_credentials = get_signing_credentials(
         signing_credentials.secret_key, signing_credentials.passphrase
@@ -427,9 +439,6 @@ def build_packages(
 
     if not signing_credentials.passphrase:
         raise ValueError("PACKAGING_PASSPHRASE should not be null or empty")
-    postgress_versions_to_process = (
-        release_versions if build_type == BuildType.release else nightly_versions
-    )
 
     if (
         platform_postgres_version_source[os_name]

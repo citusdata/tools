@@ -45,7 +45,7 @@ supported_platforms = {
         "wheezy",
         "trixie",
     ],
-    "almalinux": ["8", "9"],
+    "almalinux": ["8", "9", "10"],
     "el": ["9", "8", "7", "6"],
     "ol": ["9", "8", "7"],
     "ubuntu": ["focal", "bionic", "trusty", "jammy", "kinetic", "noble", "resolute"],
