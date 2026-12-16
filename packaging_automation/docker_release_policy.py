@@ -68,8 +68,8 @@ class ReleaseDecision:
     message: str
 
 
-def parse_dockerfile_release(dockerfile_text: str) -> tuple[str, int]:
-    """Return (ARG VERSION value, package revision) from Dockerfile text."""
+def parse_dockerfile_version(dockerfile_text: str) -> str:
+    """Return the ARG VERSION value from Dockerfile text."""
     version_lines = DOCKERFILE_VERSION_LINE_PATTERN.findall(dockerfile_text)
     if len(version_lines) != 1:
         raise ValueError(
@@ -89,6 +89,12 @@ def parse_dockerfile_release(dockerfile_text: str) -> tuple[str, int]:
             f"Invalid 'ARG VERSION={version}' in Dockerfile: "
             "expected <major>.<minor>.<patch> with optional -betaN or -rcN."
         ) from err
+    return version
+
+
+def parse_dockerfile_release(dockerfile_text: str) -> tuple[str, int]:
+    """Return (ARG VERSION value, package revision) from Dockerfile text."""
+    version = parse_dockerfile_version(dockerfile_text)
 
     revision_lines = DOCKERFILE_REVISION_LINE_PATTERN.findall(dockerfile_text)
     if len(revision_lines) != 1:
