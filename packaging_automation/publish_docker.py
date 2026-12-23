@@ -339,6 +339,9 @@ def _publish_release_tag_images(
             exact_ref = image_tags[-1]
             candidate = releases[regular_image_type]
             published = inspect_published_release(exact_ref)
+            if published == candidate:
+                print(f"Skipping {exact_ref}: {candidate} is already published.")
+                continue
             if published is not None and is_published_release_newer(
                 published, candidate
             ):

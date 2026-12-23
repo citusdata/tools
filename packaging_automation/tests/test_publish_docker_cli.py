@@ -1,6 +1,6 @@
 from pathlib import Path
 import subprocess
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 
@@ -63,8 +63,8 @@ def _write_all_dockerfiles(
 def _create_docker_repo_with_history(tmp_path: Path) -> Path:
     """Create a bare origin and clone with a 2-commit master and a side branch.
 
-    Commit 1 (tagged v15.1.0): Citus 15.1.0, package revision 1.
-    Commit 2 (master tip):     Citus 15.1.0, package revision 2.
+    Commit 1 (tagged v15.1.0): Citus 15.1.0, package revision 2.
+    Commit 2 (master tip):     Citus 15.1.0, package revision 3.
     Side branch (v15.1.1):     Citus 15.1.1, package revision 1 (not on master).
     """
     origin_dir = tmp_path / "origin.git"
@@ -76,16 +76,16 @@ def _create_docker_repo_with_history(tmp_path: Path) -> Path:
     _git(seed_dir, "init", "-b", "master")
     _git(seed_dir, "config", "user.name", "Test User")
     _git(seed_dir, "config", "user.email", "test@example.com")
-    _write_all_dockerfiles(seed_dir, "15.1.0", 1)
+    _write_all_dockerfiles(seed_dir, "15.1.0", 2)
     _git(seed_dir, "add", ".")
-    _git(seed_dir, "commit", "-m", "release 15.1.0-1")
+    _git(seed_dir, "commit", "-m", "release 15.1.0-2")
     _git(seed_dir, "tag", "v15.1.0")
     _git(seed_dir, "remote", "add", "origin", str(origin_dir))
     _git(seed_dir, "push", "origin", "master", "--tags")
 
-    _write_all_dockerfiles(seed_dir, "15.1.0", 2)
+    _write_all_dockerfiles(seed_dir, "15.1.0", 3)
     _git(seed_dir, "add", ".")
-    _git(seed_dir, "commit", "-m", "bump 15.1.0 to package revision 2")
+    _git(seed_dir, "commit", "-m", "bump 15.1.0 to package revision 3")
     _git(seed_dir, "push", "origin", "master")
 
     _git(seed_dir, "checkout", "-b", "side-branch", "refs/tags/v15.1.0")
@@ -484,7 +484,7 @@ def test_tip_tag_runs_publish_all_three_tags(
 
 
 @pytest.mark.parametrize(
-    "keep_master_branch,argv,hub_release,expected_build",
+    "keep_master_branch,argv,docker_hub,expected_builds",
     [
         (
             False,
@@ -496,8 +496,8 @@ def test_tip_tag_runs_publish_all_three_tags(
                 "--image_type",
                 "latest",
             ],
-            ("15.1.0", 1),
-            ("Dockerfile", "citusdata/citus:15.1.0"),
+            {"citusdata/citus:15.1.0": ("15.1.0", 1)},
+            [("Dockerfile", "citusdata/citus:15.1.0")],
         ),
         (
             True,
@@ -513,8 +513,8 @@ def test_tip_tag_runs_publish_all_three_tags(
                 "--image_type",
                 "postgres_18",
             ],
-            None,
-            ("postgres-18/Dockerfile", "citusdata/citus:15.1.0-pg18"),
+            {"citusdata/citus:15.1.0-pg18": None},
+            [("postgres-18/Dockerfile", "citusdata/citus:15.1.0-pg18")],
         ),
         (
             False,
@@ -530,25 +530,69 @@ def test_tip_tag_runs_publish_all_three_tags(
                 "--image_type",
                 "latest",
             ],
-            ("15.1.0", 1),
-            ("Dockerfile", "citusdata/citus:15.1.0"),
+            {"citusdata/citus:15.1.0": ("15.1.0", 1)},
+            [("Dockerfile", "citusdata/citus:15.1.0")],
+        ),
+        (
+            False,
+            [
+                "--pipeline_trigger_type",
+                "push",
+                "--github_ref",
+                "refs/tags/v15.1.0",
+                "--image_type",
+                "latest",
+            ],
+            {"citusdata/citus:15.1.0": ("15.1.0", 2)},
+            [],
+        ),
+        (
+            True,
+            [
+                "--pipeline_trigger_type",
+                "workflow_dispatch",
+                "--github_ref",
+                "refs/heads/master",
+                "--manual_trigger_type",
+                "tags",
+                "--tag_name",
+                "v15.1.0",
+                "--image_type",
+                "alpine",
+            ],
+            {"citusdata/citus:15.1.0-alpine": ("15.1.0", None)},
+            [],
+        ),
+        (
+            False,
+            ["--pipeline_trigger_type", "push", "--github_ref", "refs/tags/v15.1.0"],
+            {
+                "citusdata/citus:15.1.0": ("15.1.0", 2),
+                "citusdata/citus:15.1.0-alpine": ("15.1.0", None),
+                "citusdata/citus:15.1.0-pg17": ("15.1.0", 2),
+                "citusdata/citus:15.1.0-pg18": None,
+                "citusdata/citus:15.1.0-pg19": ("15.1.0", 2),
+            },
+            [("postgres-18/Dockerfile", "citusdata/citus:15.1.0-pg18")],
         ),
     ],
     ids=[
-        "tag-push-same-revision",
+        "tag-push-older-revision",
         "manual-tags-missing-tag",
         "manual-tags-detached-tag-ref",
+        "same-debian-release-is-skipped",
+        "same-alpine-release-is-skipped",
+        "only-the-missing-image-is-published",
     ],
 )
-def test_non_tip_tag_runs_publish_only_exact_tag(
+def test_non_tip_tag_runs_publish_only_missing_or_older_exact_tags(
     tmp_path,
     monkeypatch,
     keep_master_branch,
     argv,
-    hub_release,
-    expected_build,
+    docker_hub,
+    expected_builds,
 ):
-    expected_dockerfile, expected_tag = expected_build
     checkout_dir = _create_docker_repo_with_history(tmp_path)
     _simulate_stale_rerun_checkout(
         checkout_dir, "refs/tags/v15.1.0", keep_master_branch=keep_master_branch
@@ -556,17 +600,20 @@ def test_non_tip_tag_runs_publish_only_exact_tag(
     monkeypatch.chdir(checkout_dir)
 
     with patch.object(publish_docker, "run_buildx_build") as build_mock, patch.object(
-        publish_docker, "inspect_published_release", return_value=hub_release
+        publish_docker, "inspect_published_release", side_effect=docker_hub.__getitem__
     ) as inspect_mock:
         main(argv)
 
-    inspect_mock.assert_called_once_with(expected_tag)
-    build_mock.assert_called_once_with(
-        dockerfile=expected_dockerfile,
-        platforms="linux/amd64",
-        image_tags=[expected_tag],
-        will_image_be_published=True,
-    )
+    assert inspect_mock.mock_calls == [call(image_ref) for image_ref in docker_hub]
+    assert build_mock.mock_calls == [
+        call(
+            dockerfile=dockerfile,
+            platforms="linux/amd64",
+            image_tags=[exact_tag],
+            will_image_be_published=True,
+        )
+        for dockerfile, exact_tag in expected_builds
+    ]
 
 
 @pytest.mark.parametrize(
@@ -582,8 +629,8 @@ def test_non_tip_tag_runs_publish_only_exact_tag(
                 "--image_type",
                 "latest",
             ],
-            {"return_value": ("15.1.0", 2)},
-            (ValueError, "newer release.*15.1.0.*2"),
+            {"return_value": ("15.1.0", 3)},
+            (ValueError, "newer release.*15.1.0.*3"),
         ),
         (
             True,
@@ -599,8 +646,8 @@ def test_non_tip_tag_runs_publish_only_exact_tag(
                 "--image_type",
                 "postgres_18",
             ],
-            {"return_value": ("15.1.0", 2)},
-            (ValueError, "newer release.*15.1.0.*2"),
+            {"return_value": ("15.1.0", 3)},
+            (ValueError, "newer release.*15.1.0.*3"),
         ),
         (
             False,

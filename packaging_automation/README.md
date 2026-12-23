@@ -275,9 +275,14 @@ Docker Hub follows the live tip of `master` (`origin/master`):
   prints a warning and exits 0 without building or pushing.
 - Tag-based publishes (hand-pushed git tag or manual `tags`) write `X`, `X.Y`,
   and `X.Y.Z` when `HEAD` is the live `master` tip. On an older commit, they
-  drop `X` and `X.Y`, inspect Docker Hub's exact `X.Y.Z` tag, refuse to publish
-  if Docker Hub already holds a newer Citus version or package revision, and
-  otherwise publish only the exact `X.Y.Z` tag.
+  never write `X` or `X.Y`, and write the exact `X.Y.Z` tag only if it is
+  missing on Docker Hub or holds an older release. An image whose tag already
+  holds the same release is skipped, and a newer release fails the run.
+- Re-running an already published older release does nothing. Refreshing it, for
+  example for a base image fix, needs a new package revision. Alpine images have
+  no package revision, so they can only be refreshed from the live `master` tip.
+- These checks are only safe when the calling workflow holds one lock per image
+  type across all publish workflows, as `citusdata/docker` does.
 - Moving tags from the live `master` tip are always pushed. To roll back Docker
   Hub to an older release, merge a normal reviewed PR on `citusdata/docker`
   `master` that puts the older version back; there is no override flag.
@@ -286,9 +291,6 @@ Docker Hub follows the live tip of `master` (`origin/master`):
 - PR branches and `--is_test` runs never query `origin` or Docker Hub.
 - Do not hand-push new `v*` tags onto docker commits from before this change,
   because GitHub runs the workflow file from the tagged commit.
-- Known narrow case: a manual `tags` publish from an old tag commit can
-  overwrite an alpine-only fix at the same Citus version, because alpine images
-  do not carry a package revision.
 
 ### Available flags
 
