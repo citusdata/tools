@@ -37,7 +37,8 @@ DOCKERFILE_REVISION_LINE_PATTERN = re.compile(
     re.MULTILINE,
 )
 DOCKERFILE_REVISION_PATTERN = re.compile(
-    r"^ENV[ \t]+CITUS_VERSION=\$\{VERSION\}\.citus-(?P<revision>[1-9]\d*)[ \t]*\r?$",
+    r"^ENV[ \t]+CITUS_VERSION(?:=|[ \t]+)\$\{VERSION\}\.citus-"
+    r"(?P<revision>[1-9]\d*)[ \t]*\r?$",
     re.ASCII,
 )
 
