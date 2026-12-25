@@ -1,8 +1,9 @@
 import argparse
 import os
+from pathlib import Path
 import subprocess
 from enum import Enum
-from typing import Tuple, List
+from typing import Dict, List, Optional, Tuple, Union
 
 import pathlib2
 from parameters_validation import validate_parameters
@@ -15,7 +16,14 @@ from .common_tool_methods import (
     is_tag_on_branch,
 )
 from .common_validations import is_tag, parse_citus_source_tag
-from .docker_release_policy import parse_dockerfile_release
+from .docker_registry import (
+    DockerImageRelease,
+    inspect_published_release,
+    is_published_release_newer,
+    resolve_head_commit,
+    resolve_remote_branch_head,
+)
+from .docker_release_policy import parse_dockerfile_release, parse_dockerfile_version
 
 BASE_PATH = pathlib2.Path(__file__).parents[1]
 
@@ -168,6 +176,52 @@ def get_image_tag(tag_prefix: str, docker_image_type: DockerImageType) -> str:
     return f"{tag_prefix}{tag_suffix}"
 
 
+def versioned_image_tags(
+    tag_name: str, docker_image_type: DockerImageType
+) -> List[str]:
+    tag_parts = decode_tag_parts(tag_name)
+    tag_version_part = ""
+    image_tags = []
+    for tag_part in tag_parts:
+        tag_version_part = f"{tag_version_part}{tag_part}"
+        image_tag = get_image_tag(tag_version_part, docker_image_type)
+        image_tags.append(f"{DOCKER_IMAGE_NAME}:{image_tag}")
+        tag_version_part = f"{tag_version_part}."
+    return image_tags
+
+
+def _read_image_dockerfile_release(
+    repo_dir: Union[str, Path], docker_image_type: DockerImageType
+) -> DockerImageRelease:
+    relative_path = docker_image_info_dict[docker_image_type]["file-name"]
+    dockerfile_path = Path(repo_dir) / relative_path
+    try:
+        with open(
+            dockerfile_path,
+            encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
+            errors=DEFAULT_UNICODE_ERROR_HANDLER,
+        ) as reader:
+            dockerfile_text = reader.read()
+    except FileNotFoundError as err:
+        raise ValueError(
+            f"Expected Dockerfile '{relative_path}' is missing from '{repo_dir}'."
+        ) from err
+    try:
+        # Alpine builds Citus from source and has no ENV CITUS_VERSION line.
+        if docker_image_type == DockerImageType.alpine:
+            return parse_dockerfile_version(dockerfile_text), None
+        return parse_dockerfile_release(dockerfile_text)
+    except ValueError as err:
+        raise ValueError(f"{err} ({relative_path})") from err
+
+
+def _check_live_master_tip() -> Tuple[bool, str, str]:
+    repo_dir = os.getcwd()
+    head_sha = resolve_head_commit(repo_dir)
+    remote_sha = resolve_remote_branch_head(repo_dir, DEFAULT_BRANCH_NAME)
+    return head_sha == remote_sha, head_sha, remote_sha
+
+
 def publish_docker_image_on_push(
     docker_image_type: DockerImageType, github_ref: str, will_image_be_published: bool
 ):
@@ -204,29 +258,50 @@ def _require_tag_ref_for_workflow_call(github_ref: str) -> str:
     return resource_name
 
 
-def _verify_dockerfile_matches_tag(
-    tag_name: str, dockerfile_path: str = "Dockerfile"
-) -> None:
+def _verify_release_dockerfiles_match_tag(
+    tag_name: str,
+    image_types: List[DockerImageType],
+    repo_dir: Optional[Union[str, Path]] = None,
+) -> Dict[DockerImageType, DockerImageRelease]:
     expected_version = parse_citus_source_tag(tag_name).version
-    try:
-        with open(
-            dockerfile_path,
-            encoding=DEFAULT_ENCODING_FOR_FILE_HANDLING,
-            errors=DEFAULT_UNICODE_ERROR_HANDLER,
-        ) as reader:
-            dockerfile_text = reader.read()
-    except FileNotFoundError as err:
-        raise ValueError(
-            f"Cannot verify release tag '{tag_name}': '{dockerfile_path}' "
-            f"is missing from '{os.getcwd()}'."
-        ) from err
+    target_dir = repo_dir if repo_dir is not None else os.getcwd()
+    types_to_check = (
+        image_types
+        if DockerImageType.latest in image_types
+        else [DockerImageType.latest, *image_types]
+    )
+    releases: Dict[DockerImageType, DockerImageRelease] = {}
+    for image_type in types_to_check:
+        release = _read_image_dockerfile_release(target_dir, image_type)
+        if release[0] != expected_version:
+            file_name = docker_image_info_dict[image_type]["file-name"]
+            raise ValueError(
+                f"Checked-out {file_name} has ARG VERSION={release[0]}, "
+                f"which does not match tag '{tag_name}' "
+                f"(expected {expected_version})."
+            )
+        releases[image_type] = release
+    return releases
 
-    dockerfile_version, _ = parse_dockerfile_release(dockerfile_text)
-    if dockerfile_version != expected_version:
-        raise ValueError(
-            f"Checked-out {dockerfile_path} has ARG VERSION={dockerfile_version}, "
-            f"which does not match tag '{tag_name}' (expected {expected_version})."
-        )
+
+def find_versioned_tag_drift(repo_dir: Union[str, Path], tag_name: str) -> bool:
+    """Return True if any regular X, X.Y, or X.Y.Z tag on Docker Hub differs from repo_dir."""
+    _require_stable_release_tag(tag_name, "tag_name")
+    image_types = regular_images_to_be_built()
+    releases = _verify_release_dockerfiles_match_tag(
+        tag_name, image_types, repo_dir=repo_dir
+    )
+    for image_type in image_types:
+        expected = releases[image_type]
+        for image_ref in versioned_image_tags(tag_name, image_type):
+            published = inspect_published_release(image_ref)
+            if published != expected:
+                print(
+                    f"Docker Hub tag {image_ref} holds "
+                    f"{published or 'nothing'}, expected {expected}."
+                )
+                return True
+    return False
 
 
 def _publish_release_tag_images(
@@ -234,12 +309,53 @@ def _publish_release_tag_images(
     tag_name: str,
     will_image_be_published: bool,
     field_name: str,
+    branch_based: bool = False,
 ) -> None:
     _require_stable_release_tag(tag_name, field_name)
-    _verify_dockerfile_matches_tag(tag_name)
-    for regular_image_type in regular_images_to_be_built(docker_image_type):
+    image_types = regular_images_to_be_built(docker_image_type)
+    releases = _verify_release_dockerfiles_match_tag(tag_name, image_types)
+
+    at_tip = True
+    head_sha = ""
+    if will_image_be_published:
+        at_tip, head_sha, remote_sha = _check_live_master_tip()
+        if not at_tip:
+            if branch_based:
+                print(
+                    f"Warning: skipping workflow_call publish for {tag_name} because "
+                    f"checked-out commit {head_sha} is not the live "
+                    f"origin/{DEFAULT_BRANCH_NAME} tip ({remote_sha})."
+                )
+                return
+            print(
+                f"Checked-out commit {head_sha} is not the live "
+                f"origin/{DEFAULT_BRANCH_NAME} tip ({remote_sha}); dropping major and "
+                f"minor tags and publishing only exact version tags for {tag_name}."
+            )
+
+    for regular_image_type in image_types:
+        image_tags = versioned_image_tags(tag_name, regular_image_type)
+        if will_image_be_published and not at_tip:
+            exact_ref = image_tags[-1]
+            candidate = releases[regular_image_type]
+            published = inspect_published_release(exact_ref)
+            if published == candidate:
+                print(f"Skipping {exact_ref}: {candidate} is already published.")
+                continue
+            if published is not None and is_published_release_newer(
+                published, candidate
+            ):
+                raise ValueError(
+                    f"Refusing to publish {exact_ref} from non-tip commit "
+                    f"{head_sha}: Docker Hub already holds newer release "
+                    f"{published} (this commit builds {candidate})."
+                )
+            image_tags = [exact_ref]
         publish_tagged_docker_images(
-            regular_image_type, tag_name, will_image_be_published
+            regular_image_type,
+            tag_name,
+            will_image_be_published,
+            image_tags=image_tags,
         )
 
 
@@ -252,6 +368,7 @@ def publish_docker_image_on_workflow_call(
         tag_name,
         will_image_be_published,
         field_name="github_ref tag",
+        branch_based=True,
     )
 
 
@@ -312,19 +429,16 @@ def publish_main_docker_images(
 
 
 def publish_tagged_docker_images(
-    docker_image_type, tag_name: str, will_image_be_published: bool
+    docker_image_type,
+    tag_name: str,
+    will_image_be_published: bool,
+    image_tags: Optional[List[str]] = None,
 ):
     print(
         f"Building and publishing tagged image {docker_image_type.name} for tag {tag_name}..."
     )
-    tag_parts = decode_tag_parts(tag_name)
-    tag_version_part = ""
-    image_tags = []
-    for tag_part in tag_parts:
-        tag_version_part = tag_version_part + tag_part
-        image_tag = get_image_tag(tag_version_part, docker_image_type)
-        image_tags.append(f"{DOCKER_IMAGE_NAME}:{image_tag}")
-        tag_version_part = tag_version_part + "."
+    if image_tags is None:
+        image_tags = versioned_image_tags(tag_name, docker_image_type)
     run_buildx_build(
         dockerfile=docker_image_info_dict[docker_image_type]["file-name"],
         platforms=get_platforms(docker_image_type),
@@ -419,6 +533,24 @@ def get_image_publish_status(github_ref: str, is_test: bool):
     return True
 
 
+def _is_branch_based_trigger(
+    pipeline_trigger_type: GithubPipelineTriggerType,
+    github_ref: str,
+    manual_trigger_type: Optional[ManualTriggerType],
+) -> bool:
+    if pipeline_trigger_type == GithubPipelineTriggerType.schedule:
+        return True
+    if pipeline_trigger_type == GithubPipelineTriggerType.workflow_dispatch:
+        return manual_trigger_type in (
+            ManualTriggerType.main,
+            ManualTriggerType.nightly,
+        )
+    if pipeline_trigger_type == GithubPipelineTriggerType.push:
+        event_source, _ = decode_triggering_event_info(github_ref)
+        return event_source == GithubTriggerEventSource.branch_push
+    return False
+
+
 def parse_arguments(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--github_ref", required=True)
@@ -453,6 +585,18 @@ def main(argv=None):
         _require_tag_ref_for_workflow_call(args.github_ref)
 
     publish_status = get_image_publish_status(args.github_ref, args.is_test)
+    if publish_status and _is_branch_based_trigger(
+        pipeline_trigger_type, args.github_ref, manual_trigger_type
+    ):
+        at_tip, head_sha, remote_sha = _check_live_master_tip()
+        if not at_tip:
+            print(
+                f"Warning: skipping {pipeline_trigger_type.name} publish because "
+                f"checked-out commit {head_sha} is not the live "
+                f"origin/{DEFAULT_BRANCH_NAME} tip ({remote_sha})."
+            )
+            return
+
     if pipeline_trigger_type == GithubPipelineTriggerType.workflow_dispatch:
         publish_docker_image_manually(
             manual_trigger_type_param=manual_trigger_type,

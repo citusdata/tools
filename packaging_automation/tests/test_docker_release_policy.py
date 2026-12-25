@@ -210,11 +210,16 @@ def test_parse_dockerfile_release_reads_version_and_revision_and_rejects_other_f
         "ARG VERSION=15.0.0-rc.1\r\n"
         "ENV CITUS_VERSION=${VERSION}.citus-1\r\n"
     ) == ("15.0.0-rc.1", 1)
+    # Docker releases before v15.0.0 use a space instead of "=".
+    assert parse_dockerfile_release(
+        "ARG VERSION=14.2.0\nENV CITUS_VERSION ${VERSION}.citus-1\n"
+    ) == ("14.2.0", 1)
 
     invalid_dockerfiles = [
         "FROM postgres:18.7\nENV CITUS_VERSION=${VERSION}.citus-1\n",
         "ARG VERSION=latest\nENV CITUS_VERSION=${VERSION}.citus-1\n",
-        "ARG VERSION=15.0.0\nENV CITUS_VERSION ${VERSION}.citus-2\n",
+        "ARG VERSION=15.0.0\nENV CITUS_VERSION = ${VERSION}.citus-2\n",
+        "ARG VERSION=15.0.0\nENV CITUS_VERSION= ${VERSION}.citus-2\n",
         "ARG VERSION=15.0.0\nENV CITUS_VERSION=15.0.0.citus-2\n",
         "ARG VERSION=15.0.0\nENV CITUS_VERSION=${VERSION}.citus-0\n",
         "ARG VERSION=15.0.0\nENV CITUS_VERSION=${VERSION}.citus-01\n",
@@ -223,6 +228,10 @@ def test_parse_dockerfile_release_reads_version_and_revision_and_rejects_other_f
             "ARG VERSION=15.0.0\n"
             "ENV CITUS_VERSION=${VERSION}.citus-1\n"
             "ENV CITUS_VERSION=${VERSION}.citus-2\n"
+        ),
+        (
+            "ARG VERSION=15.0.0\nENV CITUS_VERSION=${VERSION}.citus-1\n"
+            "ENV CITUS_VERSION ${VERSION}.citus-1\n"
         ),
         "ARG VERSION=15.0.0\n",
     ]

@@ -263,8 +263,34 @@ instead of failing, so a release upload can be safely re-run. (Optional)
 This script builds and publishes Citus Docker images from a checkout of the
 docker repository. For release tag runs (tag `push`, `workflow_call`, and
 manual `tags`), it requires a stable release tag like `v15.1.0` and verifies
-that the checked-out `Dockerfile` has the same `ARG VERSION` as the tag
-(newer commits that only bump the package revision still match).
+that the checked-out root `Dockerfile` and each target image's own Dockerfile
+have the same `ARG VERSION` as the tag (newer commits that only bump the
+package revision still match).
+
+Docker Hub follows the live tip of `master` (`origin/master`):
+
+- Branch-based publishes (branch push, `workflow_call` from the push workflow,
+  `schedule`, manual `main`, and manual `nightly`) check the live remote
+  `master` tip before building. If `HEAD` is older than the live tip, the run
+  prints a warning and exits 0 without building or pushing.
+- Tag-based publishes (hand-pushed git tag or manual `tags`) write `X`, `X.Y`,
+  and `X.Y.Z` when `HEAD` is the live `master` tip. On an older commit, they
+  never write `X` or `X.Y`, and write the exact `X.Y.Z` tag only if it is
+  missing on Docker Hub or holds an older release. An image whose tag already
+  holds the same release is skipped, and a newer release fails the run.
+- Re-running an already published older release does nothing. Refreshing it, for
+  example for a base image fix, needs a new package revision. Alpine images have
+  no package revision, so they can only be refreshed from the live `master` tip.
+- These checks are only safe when the calling workflow holds one lock per image
+  type across all publish workflows, as `citusdata/docker` does.
+- Moving tags from the live `master` tip are always pushed. To roll back Docker
+  Hub to an older release, merge a normal reviewed PR on `citusdata/docker`
+  `master` that puts the older version back; there is no override flag.
+- Versioned tags keep the PostgreSQL minor version they were released with; a
+  PostgreSQL minor bump alone does not count as versioned tag drift.
+- PR branches and `--is_test` runs never query `origin` or Docker Hub.
+- Do not hand-push new `v*` tags onto docker commits from before this change,
+  because GitHub runs the workflow file from the tagged commit.
 
 ### Available flags
 

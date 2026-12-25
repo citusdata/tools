@@ -62,6 +62,7 @@ jobs:
               "packaging_automation.common_tool_methods",
               "packaging_automation.common_validations",
               "packaging_automation.dbconfig",
+              "packaging_automation.docker_registry",
               "packaging_automation.docker_statistics_collector",
               "packaging_automation.github_statistics_collector",
               "packaging_automation.homebrew_statistics_collector",
@@ -151,7 +152,10 @@ jobs:
           packaging_automation/tests/test_docker_release_policy.py
 
       - name: Unit tests for "Publish Docker" CLI
-        run: python -m pytest -q packaging_automation/tests/test_publish_docker_cli.py
+        run: >
+          python -m pytest -q
+          packaging_automation/tests/test_docker_registry.py
+          packaging_automation/tests/test_publish_docker_cli.py
 
       - name: Unit tests for "Update Pgxn"
         run: python -m pytest -q packaging_automation/tests/test_update_pgxn.py
