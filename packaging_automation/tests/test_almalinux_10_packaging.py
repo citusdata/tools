@@ -73,3 +73,30 @@ def test_almalinux_10_rejects_matrix_without_pg19_before_signing(
         )
 
     assert not (tmp_path / "supported-postgres").exists()
+
+
+def test_pgxn_builds_when_matrix_has_no_entry_for_the_citus_major(
+    tmp_path, monkeypatch
+):
+    _write_packaging_inputs(tmp_path, [17, 18, 19])
+    (tmp_path / "pkgvars").write_text(
+        "pkgname=citus\npkglatest=16.0.0\n", encoding="utf8"
+    )
+    built_images = []
+    monkeypatch.setattr(
+        "packaging_automation.citus_package.build_package",
+        lambda *args: built_images.append(args[2:4]),
+    )
+    monkeypatch.setattr(
+        "packaging_automation.citus_package.sign_packages", lambda *_args: None
+    )
+
+    build_packages(
+        "unused",
+        "pgxn",
+        BuildType.release,
+        SigningCredentials("unused", "unused"),
+        InputOutputParameters.build(str(tmp_path), str(tmp_path / "packages")),
+    )
+
+    assert built_images == [("pgxn", "all")]
