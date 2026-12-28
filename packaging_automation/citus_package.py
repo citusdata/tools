@@ -414,9 +414,12 @@ def build_packages(
     postgres_version: Optional[str] = None,
 ) -> None:
     os_name, os_version = decode_os_and_release(platform)
-    release_versions, nightly_versions = get_postgres_versions(
-        platform, input_output_parameters.input_files_dir
-    )
+    # The pgxn package is not built per PostgreSQL version, so it needs no matrix entry.
+    release_versions, nightly_versions = [], []
+    if platform != "pgxn":
+        release_versions, nightly_versions = get_postgres_versions(
+            platform, input_output_parameters.input_files_dir
+        )
     postgress_versions_to_process = (
         release_versions if build_type == BuildType.release else nightly_versions
     )
